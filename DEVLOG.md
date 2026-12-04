@@ -88,3 +88,33 @@ from the Window menu, Reset layout; the layout is saved. 100 tests.
 check marks, Reset layout, the palette (filter, Enter runs the top match).
 **Bloopers:** the Move tool icon came out as a plain rectangle (now ✥); the default Colour panel was too short to show
 its hex field; and the brand-new palette opened with the exact white title bar Tom banned in #3.
+
+## #10 · 2026-12-04 · "Colours with an undo button"
+
+**Built:** adjustment layers: levels, curves (all colours or one channel at a time), hue/saturation, exposure,
+colour balance, brightness/contrast, invert. They recolour everything below them in their group without touching
+pixels, with their own mask, opacity and blend mode. Per-channel ones run on the GPU as 1024-step lookup tables,
+hue/saturation as maths; all seven matched the CPU reference on the first try. An Adjustments panel (sliders, a curve
+editor), merge down burns an adjustment into the layer below, `.badpix` format 3. Also: the canvas now sets its cursor
+for the pen too (Tom saw a ↔ splitter cursor stuck over the canvas after picking a colour). 120 tests.
+**Bloopers:** two test expectations swapped blue and red (BGRA vs RGB) or forgot that 200 × 0.25 is 50; the app was
+right both times. A "paste lands under the background" report from Tom couldn't be reproduced; it's a test now.
+
+## #11 · 2026-12-04 · "Nothing falls off the edge"
+
+**Built:** layers keep pixels that are moved or pasted past the canvas edge (up to one canvas size on each side), the
+move preview shows them coming back, projects save them, growing the canvas reveals them. A two-monitor Print Screen
+pastes whole. Move tool: click picks the layer under the pointer (with a red hover outline, like Affinity), Ctrl keeps
+to one axis, Alt moves at quarter speed, a Transform button. Free transform: Alt from the centre, Ctrl+edge skew,
+Ctrl+Alt symmetric distort, Ctrl+Shift+Alt perspective, and resize/rotate cursors per handle. 128 tests.
+**Blooper (found by Tom):** crop, then Ctrl+Z → "BadPIX hit a bug". Undoing a crop put the old size back first and its
+tiles after, and the tiles went to the GPU copy of the small canvas. Fixed, with a test of exactly that.
+
+## #12 · 2026-12-04 · "Our own icons"
+
+**Built:** 85 icons and 4 cursors drawn by Codex from a brief (docs/ICONS.md): SVG, one colour, read by a small SVG
+reader in the app and drawn in the current text colour. Commands find their icon by name. Tools that share a shortcut
+share one button (rectangle/ellipse, lasso/polygon): press and hold for the others, like Affinity. 133 tests.
+**Bloopers:** the tool icons first didn't show at all (their button drew its content as text), then came out nearly
+black (Windows' default radio button colour; Tom spotted it), and undo/redo were invisible because they still asked
+for their old font glyph by name. Menus had never shown icons at all: the menu template had no place for one.

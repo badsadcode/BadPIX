@@ -337,10 +337,10 @@
     <h2 class="reveal">Honestly? At the very beginning.</h2>
     <p class="intro reveal">There's a plan, a logo, a suspicious amount of enthusiasm, and now the very first brush strokes. <b style="color:var(--text)">There's no app to download yet.</b> Here's the road ahead.</p>
     <div class="road">
-      <div class="stop next reveal"><span class="here">you are here ↓</span><div class="dot">1</div><h3>The canvas</h3><p>Open a picture, paint on it with pressure, zoom, undo.</p><span class="st">First version works</span></div>
+      <div class="stop reveal"><div class="dot">1</div><h3>The canvas</h3><p>Open a picture, paint on it with pressure, zoom, undo.</p><span class="st">First version works</span></div>
       <div class="stop reveal"><div class="dot">2</div><h3>Layers</h3><p>Stack things, hide things, save your work.</p><span class="st">First version works</span></div>
-      <div class="stop reveal"><div class="dot">3</div><h3>Cut &amp; tweak</h3><p>Cut out, move, rotate, adjust colours.</p><span class="st">Cut &amp; move work · colours next</span></div>
-      <div class="stop reveal"><div class="dot">4</div><h3>True colours</h3><p>The same colours on every screen and in every export.</p><span class="st">Planned</span></div>
+      <div class="stop reveal"><div class="dot">3</div><h3>Cut &amp; tweak</h3><p>Cut out, move, rotate, adjust colours.</p><span class="st">First version works</span></div>
+      <div class="stop next reveal"><span class="here">you are here ↓</span><div class="dot">4</div><h3>True colours</h3><p>The same colours on every screen and in every export.</p><span class="st">Next up</span></div>
       <div class="stop reveal"><div class="dot">5</div><h3>Everything else</h3><p>Photo magic, fancy brushes, text, game art, the phone app.</p><span class="st">Growing</span></div>
     </div>
     <p class="honest reveal">Want to watch it happen? <a href="https://github.com/badsadcode/BadPIX">Star the project on GitHub</a>. Every real step lands there, screenshots included.</p>
@@ -453,6 +453,37 @@
             <figure class="app"><img src="img/devlog/command-palette.webp" alt="The BadPIX window with a dark toolbar, tools on the left, Colour and Layers panels on the right, and a command search box listing layer commands with their shortcuts" loading="lazy"><figcaption>Type "layer", get every layer command and its shortcut. Grey ones can't run right now.</figcaption></figure>
           </div>
           <div class="blooper"><b>Blooper:</b> the brand-new command search opened in a bright white window, the exact kind Tom banned back in #3. It has been painted dark. Also, the Move tool's icon was a plain rectangle. It's a proper four-way arrow now.</div>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#10</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>Colours with an undo button</h3>
+          <p>BadPIX got <b>adjustment layers</b>: levels, curves, hue and saturation, exposure, colour balance, brightness and contrast, and invert. They sit in the layer list like any layer, but instead of pixels they hold a recipe: "make everything below me a bit warmer". Change your mind an hour later? Drag a slider, hide the layer, or paint on its mask to choose where it applies. Your actual pixels never change.</p>
+          <div class="shots">
+            <figure class="app"><img src="img/devlog/curves-coffee.webp" alt="BadPIX with Tom's drawing of a coffee cup, a cookie and the words Coffe for Sage, a Curves panel on the right with a bent curve, and a Curves layer above the Background layer" loading="lazy"><figcaption>Tom drew Sage a coffee. Sage put a Curves layer on it. Priorities.</figcaption></figure>
+          </div>
+          <div class="blooper"><b>Blooper:</b> two tests were wrong this time, not the app: one swapped blue and red, one forgot that 200 × 0.25 is 50. Maths, our oldest enemy.</div>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#11</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>Nothing falls off the edge</h3>
+          <p>Tom pushed a layer halfway off the canvas, let go, pulled it back, and half of it was gone. Not any more: layers now keep whatever sticks out past the edge, so you can move it back, or make the canvas bigger to reveal it. A screenshot of two monitors now pastes in whole too.</p>
+          <p>The move tool grew up as well. Click on something and it picks that layer (a thin red outline shows what you're about to grab). Hold Ctrl to move in a straight line, Alt for slow and precise. Free transform learned the usual finger gymnastics: Alt scales from the centre, Ctrl skews and distorts, Ctrl+Alt+Shift makes perspective, and the cursor changes to show what each handle does.</p>
+          <div class="blooper"><b>Blooper (found by Tom):</b> crop, then undo, and BadPIX said "I hit a bug". Undo restored the big canvas a moment before the graphics card knew about it. Fixed, and that exact move is now a test.</div>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#12</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>Our own icons</h3>
+          <p>Until now BadPIX borrowed its icons from a Windows font, which is why the lasso was literally a curly-loop character. Sage wrote a brief, Codex drew 85 icons and 4 mouse cursors, and now every button, menu and tool has a proper icon in one matching style. Tools with several modes (rectangle or ellipse, lasso or polygon) now share one button: press and hold it to pick the mode, like in Affinity and Photoshop.</p>
+          <div class="blooper"><b>Blooper:</b> the new tool icons first didn't appear at all, then came out almost black on a black background (Tom: "black icons are barely visible"), and undo and redo stayed invisible because they were still asking for their old font character. Third time lucky.</div>
         </div>
       </div>
     </div>

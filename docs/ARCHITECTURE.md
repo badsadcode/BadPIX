@@ -560,3 +560,35 @@ panels; JSON in `%APPDATA%\BadPIX\layout.json`) and `Docking/DockHost.cs` (build
 canvas, which is never re-parented). Tabs float by dragging them out or from their context menu; closing a floating
 window docks the panel back. `Normalize` repairs a saved layout against the panels this build has, so adding or
 retiring a panel never breaks old layouts. A new panel is one entry in `PanelDefs`.
+
+## Implementation status (increment 3c: adjustment layers, 2026-12-04)
+
+An adjustment layer is a `Layer` with `Adjustment` set (immutable settings records in `Core/Adjustments.cs`; every
+edit makes a new one, which is what undo keeps). It has no pixels (`HasPixels` is false) and always has a mask, which
+brushes paint (`Document.EditMask` is always true on it). Compositing: the backdrop so far in its group is recoloured
+and mixed back with the layer's blend mode by opacity × mask; alpha is never changed (`AdjustmentMath.Composite`).
+Per-channel adjustments (levels, curves, exposure, colour balance, brightness/contrast, invert) are baked into a
+1024-entry lookup table per channel, read with linear interpolation on CPU and GPU alike (shader `LutAt`, tables in one
+structured buffer at t13, op kind 3); hue/saturation is maths (op flag 32). Curves use a monotone cubic (Fritsch–Carlson)
+so they never overshoot. Merge down burns an adjustment into the layer below (`ReferenceCompositor.AdjustTiles`).
+`.badpix` format 3 stores the settings inline (`"type": "adjustment"`, System.Text.Json polymorphism, camelCase).
+
+## Implementation status (off-canvas pixels, move tool, 2026-12-04)
+
+Layers keep pixels beyond the canvas within `Document.Reach`: one canvas size past each edge, in whole tiles (negative
+tile keys allowed; `Tile.Of` does floor division). Layer moves and transforms resample from and into the reach;
+canvas operations (crop, canvas size, image size, canvas rotate) read from the reach and write the new canvas only,
+so growing the canvas reveals kept pixels and cropping drops them. GPU lookup tables cover the reach (3 × 3 canvases
+of tiles; the composite still covers the canvas only), so the move/transform preview shows off-canvas pixels coming
+back. `DocumentGpu.Upload` ignores tiles while the document's size differs from the copy's (undoing a crop restores
+the size before the tiles; the copy is rebuilt right after). Move tool: `Document.LayerAt` picks the topmost visible
+pixel; hover outline uses cached opaque bounds per layer and history revision.
+
+## Implementation status (icons, 2026-12-04)
+
+Icons are SVG files in `src/BadPix.App/Icons` (brief: docs/ICONS.md), embedded as resources and read by
+`IconLibrary` (a small reader for the plain subset: path, circle, ellipse, rect, line, polyline, polygon, groups;
+currentColor). The `Icon` element draws one in the inherited text colour (`TextElement.Foreground`), so buttons must
+set their own Foreground (Windows' default styles would make it black). A command's icon is the file named after its
+id; tools use `tool.<id>`. Cursors (`Icons/cursors`, white with a black outline, hotspot in `data-hotspot-x/y`) are
+rendered to Windows cursors at start-up (`CursorFactory`) and handed to the canvas (`CanvasHost.SetCursor`).
