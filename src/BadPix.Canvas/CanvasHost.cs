@@ -41,7 +41,8 @@ public sealed class CanvasHost : HwndHost
     private uint _penPointer;
     private WinTab? _winTab;
     private bool _winTabProximity;
-    private long _oldestUnpresentedSample;
+    private long _oldestUnpresentedSample, _currentSampleTicks;
+    private readonly Queue<(long At, double Ms)> _latencies = new();
 
     public CanvasHost(CanvasRenderer renderer) => _renderer = renderer;
 
@@ -56,14 +57,34 @@ public sealed class CanvasHost : HwndHost
     public string WinTabStatus { get; private set; } = "Off (choose it in the Pen menu).";
     public string? WinTabDevice => _winTab?.DeviceName;
 
-    /// <summary>Time from the oldest input sample of a frame to its Present() call, in ms (software-measured).</summary>
-    public double LastInputToPresentMs { get; private set; }
+    /// <summary>
+    /// Input sample → Present() over the last second, in ms (software-measured; the display adds its own delay).
+    /// Only frames that showed something new from the pen or mouse count.
+    /// </summary>
+    public (double Average, double Worst, int Frames) InputToPresent
+    {
+        get
+        {
+            long cutoff = Stopwatch.GetTimestamp() - Stopwatch.Frequency;
+            while (_latencies.Count > 0 && _latencies.Peek().At < cutoff) _latencies.Dequeue();
+            if (_latencies.Count == 0) return (0, 0, 0);
+            return (_latencies.Average(l => l.Ms), _latencies.Max(l => l.Ms), _latencies.Count);
+        }
+    }
     public double LastFrameMs { get; private set; }
 
     /// <summary>Every raw input sample, for the pen diagnostics (count, rate, values).</summary>
     public event Action<InputSample>? RawSample;
 
-    public void Invalidate() => _dirty = true;
+    /// <summary>
+    /// Asks for a new frame. If this was caused by the input sample being processed right now, the time from that sample
+    /// to the frame's Present() is measured (samples that don't change the picture don't count).
+    /// </summary>
+    public void Invalidate()
+    {
+        _dirty = true;
+        if (_currentSampleTicks != 0 && _oldestUnpresentedSample == 0) _oldestUnpresentedSample = _currentSampleTicks;
+    }
 
     /// <summary>Switches between Windows Ink and WinTab. Returns false (and keeps Windows Ink) if WinTab can't start.</summary>
     public bool UseWinTab(bool on)
@@ -155,20 +176,27 @@ public sealed class CanvasHost : HwndHost
         LastFrameMs = (t1 - t0) * 1000.0 / Stopwatch.Frequency;
         if (_oldestUnpresentedSample != 0)
         {
-            LastInputToPresentMs = (t1 - _oldestUnpresentedSample) * 1000.0 / Stopwatch.Frequency;
+            _latencies.Enqueue((t1, (t1 - _oldestUnpresentedSample) * 1000.0 / Stopwatch.Frequency));
             _oldestUnpresentedSample = 0;
         }
     }
 
+    /// <summary>Records a sample for diagnostics; the handlers called right after it may <see cref="Invalidate"/>.</summary>
     private void NoteSample(in InputSample s)
     {
-        if (_oldestUnpresentedSample == 0) _oldestUnpresentedSample = s.TimestampTicks;
+        _currentSampleTicks = s.TimestampTicks;
         RawSample?.Invoke(s);
     }
 
     // ------------------------------------------------------------------ input
 
     protected override nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        try { return HandleMessage(msg, wParam, lParam, ref handled); }
+        finally { _currentSampleTicks = 0; }
+    }
+
+    private nint HandleMessage(int msg, nint wParam, nint lParam, ref bool handled)
     {
         switch (msg)
         {

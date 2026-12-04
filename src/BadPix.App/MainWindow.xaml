@@ -6,6 +6,10 @@
         Background="{StaticResource Bg0}" Foreground="{StaticResource Text}"
         FontFamily="{StaticResource UiFont}" FontSize="13" Icon="Assets/badpix.ico"
         WindowStartupLocation="CenterScreen" UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <!-- Our own title bar, like BadCUT: the menu lives in it, and Windows' white caption bar is gone. -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="38" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
     <Window.Resources>
         <Style x:Key="ToolButton" TargetType="RadioButton">
             <Setter Property="Width" Value="40"/>
@@ -68,7 +72,7 @@
         </Style>
     </Window.Resources>
 
-    <Grid>
+    <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -76,47 +80,74 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- header: logo + menu -->
-        <Border Grid.Row="0" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
-            <DockPanel Height="40" LastChildFill="True">
-                <Image Source="Assets/badpix-logo.png" Height="26" Margin="12,0,10,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                <Menu VerticalAlignment="Center" Background="Transparent">
-                    <MenuItem Header="_File">
-                        <MenuItem Header="_New…" InputGestureText="Ctrl+N" Click="New_Click"/>
-                        <MenuItem Header="_Open…" InputGestureText="Ctrl+O" Click="Open_Click"/>
-                        <MenuItem Header="_Export…" InputGestureText="Ctrl+Shift+E" Click="Export_Click"/>
-                        <Separator/>
-                        <MenuItem Header="E_xit" Click="Exit_Click"/>
-                    </MenuItem>
-                    <MenuItem Header="_Edit">
-                        <MenuItem x:Name="UndoItem" Header="_Undo" InputGestureText="Ctrl+Z" Click="Undo_Click"/>
-                        <MenuItem x:Name="RedoItem" Header="_Redo" InputGestureText="Ctrl+Shift+Z" Click="Redo_Click"/>
-                    </MenuItem>
-                    <MenuItem Header="_View">
-                        <MenuItem Header="_Fit on screen" InputGestureText="Ctrl+0" Click="Fit_Click"/>
-                        <MenuItem Header="_Actual pixels (100 %)" InputGestureText="Ctrl+1" Click="Actual_Click"/>
-                        <MenuItem Header="Zoom _in" InputGestureText="Ctrl++" Click="ZoomIn_Click"/>
-                        <MenuItem Header="Zoom _out" InputGestureText="Ctrl+−" Click="ZoomOut_Click"/>
-                        <Separator/>
-                        <MenuItem Header="Rotate _left 15°" InputGestureText="4" Click="RotLeft_Click"/>
-                        <MenuItem Header="Rotate _right 15°" InputGestureText="6" Click="RotRight_Click"/>
-                        <MenuItem Header="Reset rotation" InputGestureText="5" Click="RotReset_Click"/>
-                        <MenuItem Header="_Mirror view" InputGestureText="M" Click="Mirror_Click"/>
-                    </MenuItem>
-                    <MenuItem Header="_Pen">
-                        <MenuItem x:Name="InkItem" Header="Windows Ink" IsCheckable="True" IsChecked="True" Click="Ink_Click"/>
-                        <MenuItem x:Name="WinTabItem" Header="WinTab (experimental)" IsCheckable="True" Click="WinTab_Click"/>
-                    </MenuItem>
-                    <MenuItem Header="_Help">
-                        <MenuItem Header="_Keyboard shortcuts" Click="Shortcuts_Click"/>
-                        <MenuItem Header="_About BadPIX" Click="About_Click"/>
-                    </MenuItem>
-                </Menu>
-            </DockPanel>
-        </Border>
+        <!-- title bar: logo, menu, document title, window buttons -->
+        <Grid Grid.Row="0" Background="{StaticResource Bg1}" Height="38">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Image Source="Assets/badpix-logo.png" Height="26" Margin="12,0,10,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" ToolTip="BadPIX"/>
+            <Menu Grid.Column="1" VerticalAlignment="Center" Background="Transparent" WindowChrome.IsHitTestVisibleInChrome="True">
+                <MenuItem Header="_File">
+                    <MenuItem Header="_New…" InputGestureText="Ctrl+N" Click="New_Click"/>
+                    <MenuItem Header="_Open…" InputGestureText="Ctrl+O" Click="Open_Click"/>
+                    <MenuItem Header="_Export…" InputGestureText="Ctrl+Shift+E" Click="Export_Click"/>
+                    <Separator/>
+                    <MenuItem Header="E_xit" Click="Exit_Click"/>
+                </MenuItem>
+                <MenuItem Header="_Edit">
+                    <MenuItem x:Name="UndoItem" Header="_Undo" InputGestureText="Ctrl+Z" Click="Undo_Click"/>
+                    <MenuItem x:Name="RedoItem" Header="_Redo" InputGestureText="Ctrl+Shift+Z" Click="Redo_Click"/>
+                </MenuItem>
+                <MenuItem Header="_View">
+                    <MenuItem Header="_Fit on screen" InputGestureText="Ctrl+0" Click="Fit_Click"/>
+                    <MenuItem Header="_Actual pixels (100 %)" InputGestureText="Ctrl+1" Click="Actual_Click"/>
+                    <MenuItem Header="Zoom _in" InputGestureText="Ctrl++" Click="ZoomIn_Click"/>
+                    <MenuItem Header="Zoom _out" InputGestureText="Ctrl+−" Click="ZoomOut_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Rotate _left 15°" InputGestureText="4" Click="RotLeft_Click"/>
+                    <MenuItem Header="Rotate _right 15°" InputGestureText="6" Click="RotRight_Click"/>
+                    <MenuItem Header="Reset rotation" InputGestureText="5" Click="RotReset_Click"/>
+                    <MenuItem Header="_Mirror view" InputGestureText="M" Click="Mirror_Click"/>
+                </MenuItem>
+                <MenuItem Header="_Pen">
+                    <MenuItem x:Name="InkItem" Header="Windows Ink" IsCheckable="True" IsChecked="True" Click="Ink_Click"/>
+                    <MenuItem x:Name="WinTabItem" Header="WinTab (experimental)" IsCheckable="True" Click="WinTab_Click"/>
+                </MenuItem>
+                <MenuItem Header="_Help">
+                    <MenuItem Header="_Keyboard shortcuts" Click="Shortcuts_Click"/>
+                    <MenuItem Header="_About BadPIX" Click="About_Click"/>
+                </MenuItem>
+            </Menu>
+            <TextBlock x:Name="TitleText" Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{StaticResource TextDim}" FontSize="12.5" TextTrimming="CharacterEllipsis" Margin="12,0"/>
+            <StackPanel Grid.Column="3" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
+                <Button x:Name="MinButton" Width="46" MinHeight="38" Padding="0" Focusable="False" ToolTip="Minimise">
+                    <TextBlock Text="&#xE921;" Style="{StaticResource Icon}" FontSize="10"/>
+                </Button>
+                <Button x:Name="MaxButton" Width="46" MinHeight="38" Padding="0" Focusable="False" ToolTip="Maximise">
+                    <TextBlock x:Name="MaxIcon" Text="&#xE922;" Style="{StaticResource Icon}" FontSize="10"/>
+                </Button>
+                <Button x:Name="CloseButton" Width="46" MinHeight="38" Padding="0" Focusable="False" ToolTip="Close">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource FlatButton}">
+                            <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Background" Value="#FFC42B1C"/>
+                                    <Setter Property="Foreground" Value="White"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <TextBlock Text="&#xE8BB;" Style="{StaticResource Icon}" FontSize="10"/>
+                </Button>
+            </StackPanel>
+        </Grid>
 
         <!-- tool options -->
-        <Border Grid.Row="1" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
+        <Border Grid.Row="1" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,1">
             <WrapPanel Orientation="Horizontal" MinHeight="44" Margin="0,2,0,2">
                 <TextBlock x:Name="ToolName" Text="Brush" FontWeight="SemiBold" VerticalAlignment="Center" Margin="14,0,4,0" Width="78"/>
                 <TextBlock Text="Size" Style="{StaticResource OptLabel}"/>

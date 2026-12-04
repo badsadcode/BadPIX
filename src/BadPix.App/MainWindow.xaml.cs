@@ -52,6 +52,16 @@ public partial class MainWindow : Window
         _diagTimer.Tick += (_, _) => UpdateDiagnostics();
         _diagTimer.Start();
 
+        MinButton.Click += (_, _) => WindowState = WindowState.Minimized;
+        MaxButton.Click += (_, _) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        CloseButton.Click += (_, _) => Close();
+        StateChanged += (_, _) =>
+        {
+            MaxIcon.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
+            MaxButton.ToolTip = WindowState == WindowState.Maximized ? "Restore" : "Maximise";
+        };
+        HookMaximizedPadding();
+
         PreviewKeyDown += OnKeyDown;
         PreviewKeyUp += OnKeyUp;
         Deactivated += (_, _) => _canvas.TemporaryTool = null;
@@ -182,7 +192,8 @@ public partial class MainWindow : Window
     {
         var doc = _canvas.Document;
         bool dirty = doc.History.Revision != _savedRevision;
-        Title = $"{(dirty ? "● " : "")}{doc.Title} — BadPIX";
+        Title = $"{(dirty ? "● " : "")}{doc.Title} — BadPIX";   // still used by the taskbar and Alt+Tab
+        TitleText.Text = $"{(dirty ? "● " : "")}{doc.Title}";
         StatusDoc.Text = $"{doc.Width} × {doc.Height} px · 8-bit RGBA";
         UndoItem.Header = doc.History.UndoLabel is { } u ? $"_Undo {u}" : "_Undo";
         RedoItem.Header = doc.History.RedoLabel is { } r ? $"_Redo {r}" : "_Redo";
@@ -214,7 +225,8 @@ public partial class MainWindow : Window
         while (_sampleTimes.Count > 0 && now - _sampleTimes.Peek() > window) _sampleTimes.Dequeue();
         DiagRate.Text = _sampleTimes.Count > 0 ? $"{_sampleTimes.Count}" : "—";
         DiagWinTab.Text = _host.WinTabStatus;
-        DiagLatency.Text = _host.LastInputToPresentMs > 0 ? $"{_host.LastInputToPresentMs:0.0} ms" : "—";
+        var lat = _host.InputToPresent;
+        if (lat.Frames > 0) DiagLatency.Text = $"{lat.Average:0.0} ms avg · {lat.Worst:0.0} worst";
         DiagFrame.Text = _host.LastFrameMs > 0 ? $"{_host.LastFrameMs:0.0} ms" : "—";
         DiagCommit.Text = _canvas.LastCommitMs > 0 ? $"{_canvas.LastCommitMs:0.0} ms" : "—";
         if (_lastSample is not { } s) return;
