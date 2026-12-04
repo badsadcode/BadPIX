@@ -77,15 +77,31 @@ No phone? No problem. BadPIX works perfectly fine without it.
 
 ## 🚧 Where are we right now?
 
-**Honestly? At the very beginning.** There's a plan, a logo, and a lot of enthusiasm. There is no app to download yet.
+**At the very beginning, but the first brush stroke has landed.** There's no download yet; you can build it yourself
+(see the nerd section).
 
 | Stage | What it means | Status |
 |---|---|---|
-| 1. The canvas | Open a picture, paint on it with pressure, zoom, undo | 🔜 Next up |
+| 1. The canvas | Open a picture, paint on it with pressure, zoom, undo | 🎨 First version works |
 | 2. Layers | Stack things, hide things, save your work | ⏳ Planned |
 | 3. Selections & tweaks | Cut out, move, rotate, adjust colours | ⏳ Planned |
 | 4. Colour that's correct | Same colours on every screen and every export | ⏳ Planned |
 | 5. Everything else | Photo magic, fancy brushes, text, game art, the phone app | 🌱 Growing |
+
+### What works today (and nothing more)
+
+| | |
+|---|---|
+| 🖌️ Painting | Round brush and eraser with size, opacity, flow, hardness, smoothing; pen pressure for size and/or flow; the pen's eraser end erases |
+| ✋ Moving around | Zoom at the cursor, pan, rotate and mirror the view, fit and 100 % |
+| ↩️ Undo | Undo and redo every stroke |
+| 🎨 Colour | Colour square, hue strip, hex code, recent colours, pick a colour from the picture (Alt or right-click) |
+| 📂 Files | Open PNG, JPEG, TIFF, BMP, GIF, WebP and anything else Windows can read; export PNG, JPEG, TIFF, BMP |
+| 🖊️ Pen check | A diagnostics panel that shows what your pen really reports (pressure, tilt, samples per second) |
+
+**Not yet (and not faked):** layers, saving projects (export a PNG for now, it keeps everything), 16-bit editing,
+colour management, selections, text, the phone app, autosave. WinTab support exists but hasn't met a real WinTab
+driver yet.
 
 ![Concept art of BadPIX](docs/concept-mockup.webp)
 <sub>☝️ <b>Concept art</b>: what we're dreaming of. Not a screenshot. Yet.</sub>
@@ -119,6 +135,16 @@ You asked for it:
 
 * [The product brief](docs/BadPIX.md): everything BadPIX should eventually do.
 * [The architecture](docs/ARCHITECTURE.md): how it's built and why (C#, WPF, Direct3D 11, tiles, colour management, the works).
+* [Performance notes](docs/PERFORMANCE.md): what we measured, on what.
+
+**Build & run** (Windows 10/11, [.NET 10 SDK](https://dotnet.microsoft.com/download)):
+
+```powershell
+git clone https://github.com/badsadcode/BadPIX
+cd BadPIX
+dotnet run --project src/BadPix.App
+dotnet test tests/BadPix.Tests
+```
 
 </details>
 

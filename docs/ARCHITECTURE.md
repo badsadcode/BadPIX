@@ -2,7 +2,8 @@
 
 *Studio motto #001: "Code shall remain understandable to whichever AI inherits this mess."*
 
-**Status:** proposal, 2026-12-04. Nothing here is implemented yet. Sections marked **[decide]** need Tom's call;
+**Status:** 2026-12-04. Increment 1 (the canvas) is implemented; see "Implementation status" at the end for what
+differs from this plan so far. Sections marked **[decide]** need Tom's call;
 sections marked **[verify]** are decisions that the first canvas increment must confirm with measurements before we
 build on them. When a decision changes, edit this file and say why — don't let it rot.
 
@@ -441,3 +442,28 @@ companion protocol → Android app.
   layer. Tiles solve both.
 * *Magick.NET for all I/O:* broad coverage in one package, but large, a long security-advisory history, and an
   image model that fights our tiles. Format-specific libraries behind our own interface instead.
+
+---
+
+## Implementation status (increment 1, 2026-12-04)
+
+Built as planned: WPF shell, canvas child HWND with a flip-model swap chain and frame-latency waitable object,
+`WM_POINTER` pen input with full sample history and HIMETRIC sub-pixel positions, D3D11 tile texture array with
+per-tile mipmaps, compute-shader dabs into a stroke mask, merge at stroke end, readback of touched tiles only,
+immutable CPU tiles with tile-reference undo, WIC import/export, CPU reference brush with GPU-vs-CPU tests.
+
+Differences from the plan, on purpose and temporary:
+
+* **8-bit only.** 16-bit and float storage arrive with layers (increment 2). 16-bit files open as 8-bit, with a note.
+* **Shaders compile at start-up** (d3dcompiler_47, part of Windows) instead of at build time; a few ms. Moving to
+  build-time compilation is still planned.
+* **At most 2048 tiles per document** (one D3D11 texture array; roughly 11500×11500 px). Tile streaming / several
+  arrays later. The New dialog and Open refuse bigger canvases with a clear message.
+* **The whole tile grid is allocated on the GPU** (sparse only on the CPU side). Fine for today's limit; streaming
+  will make the GPU side sparse too.
+* **Stroke readback is synchronous** at stroke end (one wait, ~3 ms measured). An async staging ring stays planned.
+* **Zoomed below 100 %, the live stroke is shown from the full-resolution mask** (no mipmaps until committed).
+* **WinTab is implemented but untested**: the development tablet (Waltop-made, VID 172F) uses Windows' built-in HID
+  pen driver, which has no WinTab. Windows Ink is the tested path.
+* **Touch is ignored** on the canvas (so a resting palm can't paint); touch gestures come later.
+* Pen tested by automation with a mouse only so far; real pen measurements go into `PERFORMANCE.md`.

@@ -1,0 +1,25 @@
+name: Build & test
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/site/**', '*.md']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Test (GPU tests run on WARP, Windows' software renderer)
+        run: dotnet test tests/BadPix.Tests -c Release
+      - name: Publish portable build
+        run: dotnet publish src/BadPix.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o out/BadPIX
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BadPIX-win-x64
+          path: out/BadPIX

@@ -1,0 +1,84 @@
+namespace BadPix.Core;
+
+/// <summary>
+/// Pixels are stored in square tiles (docs/ARCHITECTURE.md §5.2). A missing tile means "fully transparent", so empty
+/// areas cost nothing. Tile data is immutable once created: painting makes new tiles, and the undo history simply keeps
+/// references to the old ones.
+/// </summary>
+public static class Tile
+{
+    /// <summary>Tile edge in pixels. 256 for now; to be confirmed by measurement (ARCHITECTURE.md §5.2 [verify]).</summary>
+    public const int Size = 256;
+    /// <summary>Bytes per pixel of the increment-1 format: BGRA, 8 bits per channel, straight (not premultiplied) alpha.</summary>
+    public const int BytesPerPixel = 4;
+    public const int Stride = Size * BytesPerPixel;
+    public const int ByteCount = Size * Stride;
+
+    /// <summary>Number of tiles needed to cover <paramref name="pixels"/> pixels.</summary>
+    public static int CountFor(int pixels) => (pixels + Size - 1) / Size;
+}
+
+/// <summary>Position of a tile in the tile grid (not in pixels).</summary>
+public readonly record struct TileKey(int X, int Y)
+{
+    public override string ToString() => $"({X},{Y})";
+}
+
+/// <summary>
+/// One tile's pixels: <see cref="Tile.Size"/>² BGRA8 straight-alpha pixels, row by row. Immutable by contract: whoever
+/// creates one hands over the array and never writes to it again.
+/// </summary>
+public sealed class TileData
+{
+    private readonly byte[] _pixels;
+
+    private TileData(byte[] pixels) => _pixels = pixels;
+
+    /// <summary>Takes ownership of <paramref name="pixels"/> (must be exactly <see cref="Tile.ByteCount"/> bytes).</summary>
+    public static TileData Wrap(byte[] pixels)
+    {
+        if (pixels.Length != Tile.ByteCount) throw new ArgumentException($"A tile has {Tile.ByteCount} bytes, not {pixels.Length}.", nameof(pixels));
+        return new TileData(pixels);
+    }
+
+    /// <summary>A tile filled with one colour (straight-alpha BGRA).</summary>
+    public static TileData Solid(byte b, byte g, byte r, byte a)
+    {
+        var px = new byte[Tile.ByteCount];
+        uint v = (uint)(b | g << 8 | r << 16 | a << 24);
+        System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(px.AsSpan()).Fill(v);
+        return new TileData(px);
+    }
+
+    public ReadOnlySpan<byte> Pixels => _pixels;
+
+    /// <summary>True when every pixel has alpha 0 (such a tile can be dropped: missing = transparent).</summary>
+    public bool IsFullyTransparent()
+    {
+        var px = _pixels;
+        for (int i = 3; i < px.Length; i += 4) if (px[i] != 0) return false;
+        return true;
+    }
+}
+
+/// <summary>
+/// The tiles of one layer: a sparse map from <see cref="TileKey"/> to <see cref="TileData"/>. The map is mutable (it is
+/// the layer's current state); the tiles in it are not.
+/// </summary>
+public sealed class TileSet
+{
+    private readonly Dictionary<TileKey, TileData> _tiles = [];
+
+    public int Count => _tiles.Count;
+    public IEnumerable<KeyValuePair<TileKey, TileData>> Tiles => _tiles;
+
+    /// <summary>The tile at <paramref name="key"/>, or null when it is fully transparent (not stored).</summary>
+    public TileData? Get(TileKey key) => _tiles.GetValueOrDefault(key);
+
+    /// <summary>Stores a tile; null (or a fully transparent tile) removes it.</summary>
+    public void Set(TileKey key, TileData? data)
+    {
+        if (data == null || data.IsFullyTransparent()) _tiles.Remove(key);
+        else _tiles[key] = data;
+    }
+}

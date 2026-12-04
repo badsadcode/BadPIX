@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>BadPIX</AssemblyName>
+    <RootNamespace>BadPix.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\badpix.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- WPF uses WM_POINTER for its own windows instead of the old WISP stylus stack, so it never competes with the
+         canvas for pen input (docs/ARCHITECTURE.md §3). -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.EnablePointerSupport" Value="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\BadPix.Core\BadPix.Core.csproj" />
+    <ProjectReference Include="..\BadPix.Gpu\BadPix.Gpu.csproj" />
+    <ProjectReference Include="..\BadPix.Imaging\BadPix.Imaging.csproj" />
+    <ProjectReference Include="..\BadPix.Canvas\BadPix.Canvas.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\badpix-logo.png" />
+    <Resource Include="Assets\badpix.ico" />
+  </ItemGroup>
+</Project>

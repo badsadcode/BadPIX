@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\BadPix.Core\BadPix.Core.csproj" />
+    <ProjectReference Include="..\..\src\BadPix.Gpu\BadPix.Gpu.csproj" />
+    <ProjectReference Include="..\..\src\BadPix.Imaging\BadPix.Imaging.csproj" />
+    <ProjectReference Include="..\..\src\BadPix.Canvas\BadPix.Canvas.csproj" />
+  </ItemGroup>
+</Project>

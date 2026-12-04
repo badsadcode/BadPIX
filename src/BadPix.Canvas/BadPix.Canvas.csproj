@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The canvas: a native child window inside WPF with a DXGI swap chain, pen input (Windows Ink + WinTab) and the view. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\BadPix.Core\BadPix.Core.csproj" />
+    <ProjectReference Include="..\BadPix.Gpu\BadPix.Gpu.csproj" />
+  </ItemGroup>
+</Project>

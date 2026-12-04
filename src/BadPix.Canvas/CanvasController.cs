@@ -1,0 +1,266 @@
+using System.Diagnostics;
+using System.Numerics;
+using BadPix.Core;
+using BadPix.Gpu;
+using Vortice.Direct3D11;
+
+namespace BadPix.Canvas;
+
+public enum CanvasTool { Brush, Eraser, Hand, Rotate, Eyedropper }
+
+/// <summary>
+/// Turns canvas input into edits and view changes: painting, erasing, panning, rotating, zooming, colour picking.
+/// Owns the document's GPU copy and keeps it in step with the CPU tiles (the truth: undo, export).
+/// </summary>
+public sealed class CanvasController : ICanvasInput, IDisposable
+{
+    private readonly CanvasHost _host;
+    private readonly CanvasRenderer _renderer;
+    private DocumentGpu? _gpu;
+    private bool _fitPending = true;
+
+    // the drag in progress
+    private enum Drag { None, Stroke, Pan, Rotate, Pick }
+    private Drag _drag;
+    private PointerButton _dragButton;
+    private StrokeBuilder? _stroke;
+    private Vector2 _last;
+    private Vector2? _hover;
+
+    public CanvasController(CanvasHost host, CanvasRenderer renderer, Document doc)
+    {
+        _host = host;
+        _renderer = renderer;
+        Document = doc;
+        _gpu = new DocumentGpu(renderer, doc);
+        host.Input = this;
+        host.RenderFrame = Render;
+        host.CursorProvider = () => CanvasHost.CursorFor(CurrentCursor);
+        host.SizeChanged += () => { if (_fitPending) Fit(); };
+        View.Changed += () => { _host.Invalidate(); ViewChanged?.Invoke(); };
+    }
+
+    public Document Document { get; private set; }
+    public ViewTransform View { get; } = new();
+    public BrushSettings Brush { get; set; } = new();
+    public CanvasTool Tool { get; set; } = CanvasTool.Brush;
+    /// <summary>Held-key tool (Space = hand, R = rotate, Alt = eyedropper); wins over <see cref="Tool"/> while set.</summary>
+    public CanvasTool? TemporaryTool
+    {
+        get => _temp;
+        set { _temp = value; _host.Invalidate(); }
+    }
+    private CanvasTool? _temp;
+    public CanvasTool EffectiveTool => _temp ?? Tool;
+
+    /// <summary>Document coordinates under the pointer (null when it's outside the canvas window).</summary>
+    public Vector2? PointerDoc => _hover is { } h ? View.ToDoc(h) : null;
+
+    /// <summary>Milliseconds the last stroke took to merge and read back (shown in diagnostics).</summary>
+    public double LastCommitMs { get; private set; }
+
+    public event Action? ViewChanged;
+    public event Action? PointerMoved;
+    public event Action? DocumentEdited;
+    public event Action<(byte R, byte G, byte B)>? ColorPicked;
+
+    public void SetDocument(Document doc)
+    {
+        CancelStroke();
+        _gpu?.Dispose();
+        Document = doc;
+        _gpu = new DocumentGpu(_renderer, doc);
+        Fit();
+        DocumentEdited?.Invoke();
+    }
+
+    // ------------------------------------------------------------------ view commands
+
+    public void Fit()
+    {
+        if (_host.PixelWidth < 2) { _fitPending = true; return; }
+        _fitPending = false;
+        View.Fit(Document.Width, Document.Height, _host.PixelWidth, _host.PixelHeight);
+    }
+
+    private Vector2 ViewCenter => new(_host.PixelWidth / 2f, _host.PixelHeight / 2f);
+    public void ActualPixels() => View.ActualPixels(ViewCenter);
+    public void ZoomBy(double factor) => View.ZoomAround(ViewCenter, factor);
+    public void RotateBy(double degrees) => View.RotateAround(ViewCenter, degrees * Math.PI / 180);
+    public void ResetRotation() => View.SetAngle(0, ViewCenter);
+    public void ToggleMirror() => View.ToggleMirror(ViewCenter);
+
+    // ------------------------------------------------------------------ edit commands
+
+    public bool Undo() => ApplyHistory(Document.History.Undo);
+    public bool Redo() => ApplyHistory(Document.History.Redo);
+
+    private bool ApplyHistory(Func<Action<TileKey, TileData?>, HistoryStep?> op)
+    {
+        if (_drag == Drag.Stroke) return false;
+        var step = op((k, t) =>
+        {
+            Document.Layer.Set(k, t);
+            _gpu!.Upload(k, Document.Layer.Get(k));
+        });
+        if (step == null) return false;
+        _host.Invalidate();
+        DocumentEdited?.Invoke();
+        return true;
+    }
+
+    public void CancelStroke()
+    {
+        if (_drag == Drag.Stroke) _gpu?.CancelStroke();
+        _drag = Drag.None;
+        _stroke = null;
+        _host.Invalidate();
+    }
+
+    // ------------------------------------------------------------------ input
+
+    void ICanvasInput.PointerDown(InputSample s, PointerButton button)
+    {
+        if (_drag != Drag.None) return;
+        var p = new Vector2((float)s.X, (float)s.Y);
+        _last = p;
+        _hover = p;
+        _dragButton = button;
+        var tool = button switch
+        {
+            PointerButton.Middle => CanvasTool.Hand,
+            PointerButton.Secondary => CanvasTool.Eyedropper, // right mouse button or pen barrel button: pick a colour
+            _ => s.Kind == PointerKind.Eraser ? CanvasTool.Eraser : EffectiveTool,  // the pen's eraser end erases
+        };
+        switch (tool)
+        {
+            case CanvasTool.Brush or CanvasTool.Eraser:
+                _drag = Drag.Stroke;
+                var brush = Brush with { Mode = tool == CanvasTool.Eraser ? BrushMode.Erase : BrushMode.Paint };
+                _stroke = new StrokeBuilder(brush);
+                _gpu!.BeginStroke(brush);
+                AddToStroke(s);
+                break;
+            case CanvasTool.Hand: _drag = Drag.Pan; break;
+            case CanvasTool.Rotate: _drag = Drag.Rotate; break;
+            case CanvasTool.Eyedropper: _drag = Drag.Pick; Pick(p); break;
+        }
+    }
+
+    void ICanvasInput.PointerMove(InputSample s, bool pressed)
+    {
+        var p = new Vector2((float)s.X, (float)s.Y);
+        _hover = p;
+        switch (_drag)
+        {
+            case Drag.Stroke: AddToStroke(s); break;
+            case Drag.Pan: View.PanBy(p - _last); break;
+            case Drag.Rotate:
+            {
+                var c = ViewCenter;
+                double a0 = Math.Atan2(_last.Y - c.Y, _last.X - c.X), a1 = Math.Atan2(p.Y - c.Y, p.X - c.X);
+                View.RotateAround(c, a1 - a0);
+                break;
+            }
+            case Drag.Pick: Pick(p); break;
+            default: _host.Invalidate(); break; // brush outline follows the pointer
+        }
+        _last = p;
+        PointerMoved?.Invoke();
+    }
+
+    void ICanvasInput.PointerUp(InputSample s, PointerButton button)
+    {
+        if (button != _dragButton) return;
+        if (_drag == Drag.Stroke)
+        {
+            AddToStroke(s);
+            Commit();
+        }
+        _drag = Drag.None;
+        _stroke = null;
+        _host.Invalidate();
+    }
+
+    void ICanvasInput.PointerLeave()
+    {
+        _hover = null;
+        _host.Invalidate();
+        PointerMoved?.Invoke();
+    }
+
+    void ICanvasInput.Wheel(double x, double y, int delta, bool ctrl, bool shift)
+    {
+        var anchor = new Vector2((float)x, (float)y);
+        if (shift) View.RotateAround(anchor, Math.Sign(delta) * 15 * Math.PI / 180);
+        else View.ZoomAround(anchor, Math.Pow(1.2, delta / 120.0));
+    }
+
+    void ICanvasInput.Cancel() => CancelStroke();
+
+    private void AddToStroke(InputSample s)
+    {
+        if (_stroke == null) return;
+        var (dx, dy) = View.ToDoc(s.X, s.Y);
+        var dabs = _stroke.Add(dx, dy, s.Pressure, s.HasPressure);
+        if (dabs.Count > 0) { _gpu!.AddDabs(dabs); _host.Invalidate(); }
+    }
+
+    private void Commit()
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        var tiles = _gpu!.CommitStroke();
+        var before = new Dictionary<TileKey, TileData?>();
+        var after = new Dictionary<TileKey, TileData?>();
+        foreach (var (k, px) in tiles)
+        {
+            before[k] = Document.Layer.Get(k);
+            Document.Layer.Set(k, TileData.Wrap(px));
+            after[k] = Document.Layer.Get(k);
+        }
+        Document.History.Push(new HistoryStep(_stroke?.Brush.Mode == BrushMode.Erase ? "Eraser" : "Brush", before, after));
+        LastCommitMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+        DocumentEdited?.Invoke();
+    }
+
+    private void Pick(Vector2 screen)
+    {
+        var d = View.ToDoc(screen);
+        var (b, g, r, a) = Document.PixelAt((int)MathF.Floor(d.X), (int)MathF.Floor(d.Y));
+        if (a == 0) return; // nothing there to pick
+        ColorPicked?.Invoke((r, g, b));
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    private bool ShowsOutline => (EffectiveTool is CanvasTool.Brush or CanvasTool.Eraser) && _drag is Drag.None or Drag.Stroke;
+
+    private CanvasCursor CurrentCursor => _drag switch
+    {
+        Drag.Pan => CanvasCursor.Move,
+        Drag.Rotate => CanvasCursor.Move,
+        Drag.Pick => CanvasCursor.Cross,
+        _ => EffectiveTool switch
+        {
+            CanvasTool.Brush or CanvasTool.Eraser => Brush.Size * View.Zoom >= 6 ? CanvasCursor.None : CanvasCursor.Cross,
+            CanvasTool.Hand => CanvasCursor.Hand,
+            CanvasTool.Rotate => CanvasCursor.Move,
+            CanvasTool.Eyedropper => CanvasCursor.Cross,
+            _ => CanvasCursor.Arrow,
+        },
+    };
+
+    private void Render(ID3D11RenderTargetView target, int width, int height)
+    {
+        if (_fitPending) Fit();
+        float radius = (float)(Brush.Size * 0.5 * View.Zoom);
+        var cursor = ShowsOutline && radius >= 3 ? _hover : null;
+        _gpu?.Render(target, new DisplayState(View, width, height, cursor, radius, (0.12f, 0.115f, 0.14f)));
+    }
+
+    public void Dispose()
+    {
+        _gpu?.Dispose();
+        _gpu = null;
+    }
+}

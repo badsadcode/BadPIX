@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Opening and exporting images through WIC (Windows Imaging Component), via WPF's imaging classes. No UI. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\BadPix.Core\BadPix.Core.csproj" />
+  </ItemGroup>
+</Project>
