@@ -112,10 +112,12 @@ public sealed class CanvasController : ICanvasInput, IHistoryTarget, IDisposable
     }
 
     // Undo/redo come through here, so the GPU copy changes together with the document.
-    void IHistoryTarget.SetTile(Layer layer, TileKey key, TileData? tile)
+    void IHistoryTarget.SetTile(Layer layer, TileKey key, TileData? tile, bool mask)
     {
-        layer.Tiles.Set(key, tile);
-        _gpu!.Upload(layer, key, layer.Tiles.Get(key));
+        var target = mask ? layer.Mask?.Tiles : layer.Tiles;
+        if (target == null) return; // the mask this change was made on is gone (a later step removed it)
+        target.Set(key, tile);
+        _gpu!.Upload(layer, key, target.Get(key), mask);
     }
 
     void IHistoryTarget.RestoreStack(LayerStackState state) => Document.RestoreStack(state);
@@ -127,26 +129,44 @@ public sealed class CanvasController : ICanvasInput, IHistoryTarget, IDisposable
     {
         if (step == null) return false;
         Document.History.Push(step);
-        foreach (var t in step.Tiles) _gpu!.Upload(t.Layer, t.Key, t.Layer.Tiles.Get(t.Key));
         _gpu!.SyncLayers();
+        foreach (var t in step.Tiles) if (t.Target is { } ts) _gpu.Upload(t.Layer, t.Key, ts.Get(t.Key), t.Mask);
         _host.Invalidate();
         LayersChanged?.Invoke();
         DocumentEdited?.Invoke();
         return true;
     }
 
-    public void SelectLayer(Layer layer)
+    /// <summary>Makes <paramref name="layer"/> active; <paramref name="mask"/> picks what brushes paint: its mask or its pixels.</summary>
+    public void SelectLayer(Layer layer, bool mask = false)
     {
-        if (_drag == Drag.Stroke || Document.ActiveLayer == layer) return;
+        if (_drag == Drag.Stroke) return;
+        mask &= layer.Mask != null;
+        if (Document.ActiveLayer == layer && Document.EditMask == mask) return;
         Document.ActiveLayer = layer;
+        Document.EditMask = mask;
         LayersChanged?.Invoke();
     }
 
-    /// <summary>Selects the layer above (+1) or below (−1) the active one.</summary>
+    /// <summary>Selects the layer above (+1) or below (−1) the active one, as listed in the Layers panel.</summary>
     public void SelectRelative(int delta)
     {
-        int i = Document.IndexOf(Document.ActiveLayer) + delta;
-        if (i >= 0 && i < Document.Layers.Count) SelectLayer(Document.Layers[i]);
+        var order = PanelOrder().ToList(); // bottom first, through expanded groups
+        int i = order.IndexOf(Document.ActiveLayer) + delta;
+        if (i >= 0 && i < order.Count) SelectLayer(order[i]);
+    }
+
+    private IEnumerable<Layer> PanelOrder()
+    {
+        IEnumerable<Layer> Walk(IReadOnlyList<Layer> list)
+        {
+            foreach (var l in list)
+            {
+                if (l.IsGroup && !l.Collapsed) foreach (var c in Walk(l.Children)) yield return c;
+                yield return l;
+            }
+        }
+        return Walk(Document.Layers);
     }
 
     /// <summary>The full composited image (BGRA8 straight alpha) from the GPU: for export and project previews.</summary>
@@ -180,12 +200,20 @@ public sealed class CanvasController : ICanvasInput, IHistoryTarget, IDisposable
             case CanvasTool.Brush or CanvasTool.Eraser:
             {
                 var layer = Document.ActiveLayer;
-                if (!layer.Visible) { Notice?.Invoke($"\"{layer.Name}\" is hidden: show it to paint on it."); break; }
+                bool onMask = Document.EditMask;
+                if (!Document.IsEffectivelyVisible(layer)) { Notice?.Invoke($"\"{layer.Name}\" is hidden: show it to paint on it."); break; }
                 if (layer.LockPixels) { Notice?.Invoke($"\"{layer.Name}\" is locked: unlock it to paint on it."); break; }
+                if (layer.IsGroup && !onMask) { Notice?.Invoke("A group has no pixels of its own: pick a layer inside it, or paint the group's mask."); break; }
                 _drag = Drag.Stroke;
                 var brush = Brush with { Mode = tool == CanvasTool.Eraser ? BrushMode.Erase : BrushMode.Paint };
+                if (onMask)
+                {
+                    // Masks are grey: the brush colour becomes its brightness, and the eraser paints black (hides).
+                    byte g = tool == CanvasTool.Eraser ? (byte)0 : MaskGrey(Brush.Color);
+                    brush = brush with { Mode = BrushMode.Paint, Color = (g, g, g) };
+                }
                 _stroke = new StrokeBuilder(brush);
-                _gpu!.BeginStroke(brush, layer);
+                _gpu!.BeginStroke(brush, layer, onMask);
                 AddToStroke(s);
                 break;
             }
@@ -258,21 +286,27 @@ public sealed class CanvasController : ICanvasInput, IHistoryTarget, IDisposable
     private void Commit()
     {
         long t0 = Stopwatch.GetTimestamp();
-        var (layer, tiles) = _gpu!.CommitStroke();
+        var (layer, mask, tiles) = _gpu!.CommitStroke();
         if (layer == null || tiles.Count == 0) return;
+        var target = mask ? layer.Mask?.Tiles : layer.Tiles;
+        if (target == null) return;
         var changes = new List<TileChange>();
         foreach (var (k, px) in tiles)
         {
-            var before = layer.Tiles.Get(k);
-            layer.Tiles.Set(k, TileData.Wrap(px));
-            var after = layer.Tiles.Get(k);
-            if (after == null) _gpu.Upload(layer, k, null); // erased to nothing: free the GPU slot
-            changes.Add(new TileChange(layer, k, before, after));
+            var before = target.Get(k);
+            target.Set(k, TileData.Wrap(px));
+            var after = target.Get(k);
+            if (after == null) _gpu.Upload(layer, k, null, mask); // back to the default (empty / white): free the GPU slot
+            changes.Add(new TileChange(layer, k, before, after, mask));
         }
-        Document.History.Push(new HistoryStep(_stroke?.Brush.Mode == BrushMode.Erase ? "Eraser" : "Brush", changes));
+        string label = mask ? "Paint mask" : _stroke?.Brush.Mode == BrushMode.Erase ? "Eraser" : "Brush";
+        Document.History.Push(new HistoryStep(label, changes));
         LastCommitMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
         DocumentEdited?.Invoke();
     }
+
+    /// <summary>The grey a colour paints on a mask: its brightness (Rec. 709 weights on the stored values).</summary>
+    public static byte MaskGrey((byte R, byte G, byte B) c) => (byte)Math.Round(0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B);
 
     private void Pick(Vector2 screen)
     {

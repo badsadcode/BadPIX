@@ -15,29 +15,37 @@ public sealed class ProjectSnapshot
     public required Guid Id { get; init; }
     public required int Width { get; init; }
     public required int Height { get; init; }
-    public required int ActiveIndex { get; init; }
     public required IReadOnlyList<LayerSnapshot> Layers { get; init; }
     /// <summary>Optional PNG previews (made from the composite): shown by other tools, never read back by BadPIX.</summary>
     public byte[]? MergedPng { get; set; }
     public byte[]? ThumbPng { get; set; }
 
+    /// <summary>Id of the active layer or group.</summary>
+    public required Guid ActiveId { get; init; }
+
     public static ProjectSnapshot Of(Document doc) => new()
     {
-        Id = doc.Id, Width = doc.Width, Height = doc.Height, ActiveIndex = doc.IndexOf(doc.ActiveLayer),
-        Layers = doc.Layers.Select(l => new LayerSnapshot(l.Id, l.Name, l.Visible, l.Opacity, l.Blend, l.LockPixels, l.LockAlpha,
-            l.Tiles.Tiles.ToList())).ToList(),
+        Id = doc.Id, Width = doc.Width, Height = doc.Height, ActiveId = doc.ActiveLayer.Id,
+        Layers = doc.Layers.Select(LayerSnapshot.Of).ToList(),
     };
 }
 
-public sealed record LayerSnapshot(Guid Id, string Name, bool Visible, float Opacity, BlendMode Blend, bool LockPixels, bool LockAlpha,
-    IReadOnlyList<KeyValuePair<TileKey, TileData>> Tiles);
+public sealed record LayerSnapshot(Guid Id, string Name, bool IsGroup, bool Visible, float Opacity, BlendMode Blend, bool LockPixels, bool LockAlpha,
+    bool Collapsed, IReadOnlyList<KeyValuePair<TileKey, TileData>> Tiles,
+    IReadOnlyList<KeyValuePair<TileKey, TileData>>? Mask, bool MaskEnabled, IReadOnlyList<LayerSnapshot> Children)
+{
+    public static LayerSnapshot Of(Layer l) => new(l.Id, l.Name, l.IsGroup, l.Visible, l.Opacity, l.Blend, l.LockPixels, l.LockAlpha,
+        l.Collapsed, l.Tiles.Tiles.ToList(), l.Mask?.Tiles.Tiles.ToList(), l.MaskEnabled, l.Children.Select(Of).ToList());
+}
 
 /// <summary>
 /// The native .badpix project file (docs/ARCHITECTURE.md §9.1): a ZIP that standard tools can open.
 ///
 ///   mimetype                 "application/x-badpix" (first, uncompressed, like OpenRaster)
-///   document.json            versioned description: size, layers bottom first, which file holds each layer's tiles
+///   document.json            versioned description: size, the layer tree (bottom first, groups with children),
+///                            which file holds each layer's tiles and mask
 ///   tiles/&lt;layer-id&gt;.bin     "BPXT" header, then each non-empty tile: x, y, length, zlib-compressed BGRA8 pixels
+///   masks/&lt;layer-id&gt;.bin     the same for masks (grey in R=G=B; missing tiles are white)
 ///   preview/merged.png       flattened preview (at most 2048 px), preview/thumb.png (256 px)
 ///
 /// Saving is atomic: a temporary file is written, read back and checked, then swapped in, keeping backups.
@@ -47,7 +55,8 @@ public static class ProjectFile
 {
     public const string Extension = ".badpix";
     public const string MimeType = "application/x-badpix";
-    public const int FormatVersion = 1;
+    /// <summary>1: flat list of raster layers. 2: groups (nested "children") and masks.</summary>
+    public const int FormatVersion = 2;
     public const int BackupCount = 2;
     public const int MaxLayers = 1000;
     private static readonly byte[] TileMagic = "BPXT"u8.ToArray();
@@ -104,25 +113,47 @@ public static class ProjectFile
         using (var s = zip.CreateEntry("mimetype", CompressionLevel.NoCompression).Open())
             s.Write(Encoding.ASCII.GetBytes(MimeType));
 
-        var layers = new JsonArray();
-        foreach (var l in snap.Layers)
+        JsonArray Nodes(IReadOnlyList<LayerSnapshot> list)
         {
-            string tileFile = $"tiles/{l.Id:N}.bin";
-            layers.Add(new JsonObject
+            var arr = new JsonArray();
+            foreach (var l in list)
             {
-                ["id"] = l.Id.ToString("N"), ["name"] = l.Name, ["visible"] = l.Visible, ["opacity"] = Math.Round(l.Opacity, 4),
-                ["blend"] = BlendName(l.Blend), ["lockPixels"] = l.LockPixels, ["lockAlpha"] = l.LockAlpha, ["tiles"] = tileFile,
-            });
-            // Tiles are already compressed: store the entry as is.
-            using var ts = zip.CreateEntry(tileFile, CompressionLevel.NoCompression).Open();
-            WriteTiles(l.Tiles, ts);
+                var node = new JsonObject
+                {
+                    ["type"] = l.IsGroup ? "group" : "layer",
+                    ["id"] = l.Id.ToString("N"), ["name"] = l.Name, ["visible"] = l.Visible, ["opacity"] = Math.Round(l.Opacity, 4),
+                    ["blend"] = BlendName(l.Blend), ["lockPixels"] = l.LockPixels, ["lockAlpha"] = l.LockAlpha,
+                };
+                if (l.IsGroup)
+                {
+                    node["collapsed"] = l.Collapsed;
+                    node["children"] = Nodes(l.Children);
+                }
+                else
+                {
+                    string tileFile = $"tiles/{l.Id:N}.bin";
+                    node["tiles"] = tileFile;
+                    using var ts = zip.CreateEntry(tileFile, CompressionLevel.NoCompression).Open(); // already compressed
+                    WriteTiles(l.Tiles, ts);
+                }
+                if (l.Mask != null)
+                {
+                    string maskFile = $"masks/{l.Id:N}.bin";
+                    node["mask"] = new JsonObject { ["tiles"] = maskFile, ["enabled"] = l.MaskEnabled };
+                    using var ms = zip.CreateEntry(maskFile, CompressionLevel.NoCompression).Open();
+                    WriteTiles(l.Mask, ms);
+                }
+                arr.Add(node);
+            }
+            return arr;
         }
+        var layers = Nodes(snap.Layers);
         var doc = new JsonObject
         {
             ["format"] = "badpix", ["version"] = FormatVersion,
             ["app"] = "BadPIX " + typeof(ProjectFile).Assembly.GetName().Version?.ToString(3),
             ["id"] = snap.Id.ToString("N"), ["width"] = snap.Width, ["height"] = snap.Height,
-            ["depth"] = "u8", ["tileSize"] = Tile.Size, ["activeLayer"] = snap.ActiveIndex, ["layers"] = layers,
+            ["depth"] = "u8", ["tileSize"] = Tile.Size, ["activeId"] = snap.ActiveId.ToString("N"), ["layers"] = layers,
         };
         using (var s = zip.CreateEntry("document.json", CompressionLevel.Optimal).Open())
         using (var w = new Utf8JsonWriter(s, new JsonWriterOptions { Indented = true }))
@@ -189,25 +220,50 @@ public static class ProjectFile
 
         var doc = new Document(width, height) { Id = Guid.TryParse(json["id"]?.GetValue<string>(), out var id) ? id : Guid.NewGuid() };
         var layers = json["layers"]?.AsArray() ?? throw new InvalidDataException("document.json lists no layers.");
-        if (layers.Count == 0 || layers.Count > MaxLayers) throw new InvalidDataException($"A project needs 1 to {MaxLayers} layers; this one has {layers.Count}.");
-        foreach (var node in layers)
+        int total = 0;
+        Layer ReadNode(JsonNode node, int depth)
         {
-            var l = new Layer(node!["name"]?.GetValue<string>() ?? "Layer")
+            if (++total > MaxLayers) throw new InvalidDataException($"A project can have up to {MaxLayers} layers and groups.");
+            bool isGroup = node["type"]?.GetValue<string>() == "group";
+            var l = new Layer(node["name"]?.GetValue<string>() ?? (isGroup ? "Group" : "Layer"), isGroup)
             {
                 Id = Guid.TryParse(node["id"]?.GetValue<string>(), out var lid) ? lid : Guid.NewGuid(),
                 Visible = node["visible"]?.GetValue<bool>() ?? true,
                 Opacity = Math.Clamp(node["opacity"]?.GetValue<float>() ?? 1f, 0f, 1f),
-                Blend = ParseBlend(node["blend"]?.GetValue<string>()),
                 LockPixels = node["lockPixels"]?.GetValue<bool>() ?? false,
                 LockAlpha = node["lockAlpha"]?.GetValue<bool>() ?? false,
+                Collapsed = node["collapsed"]?.GetValue<bool>() ?? false,
             };
-            string tileFile = node["tiles"]?.GetValue<string>() ?? throw new InvalidDataException($"Layer '{l.Name}' names no tile file.");
-            var entry = zip.GetEntry(tileFile) ?? throw new InvalidDataException($"Layer '{l.Name}': '{tileFile}' is missing from the project.");
-            using (var ts = entry.Open()) ReadTiles(ts, l.Tiles, doc, l.Name);
-            doc.AddLayerRaw(l);
+            var blend = ParseBlend(node["blend"]?.GetValue<string>(), isGroup);
+            l.Blend = blend;
+            if (isGroup)
+            {
+                if (depth >= Document.MaxDepth) throw new InvalidDataException($"Groups are nested more than {Document.MaxDepth} deep.");
+                foreach (var c in node["children"]?.AsArray() ?? []) Document.AddChildRaw(l, ReadNode(c!, depth + 1));
+            }
+            else
+            {
+                string tileFile = node["tiles"]?.GetValue<string>() ?? throw new InvalidDataException($"Layer '{l.Name}' names no tile file.");
+                var entry = zip.GetEntry(tileFile) ?? throw new InvalidDataException($"Layer '{l.Name}': '{tileFile}' is missing from the project.");
+                using var ts = entry.Open();
+                ReadTiles(ts, l.Tiles, doc, l.Name);
+            }
+            if (node["mask"] is JsonObject m)
+            {
+                string maskFile = m["tiles"]?.GetValue<string>() ?? throw new InvalidDataException($"'{l.Name}': the mask names no tile file.");
+                var entry = zip.GetEntry(maskFile) ?? throw new InvalidDataException($"'{l.Name}': '{maskFile}' is missing from the project.");
+                l.Mask = new LayerMask();
+                l.MaskEnabled = m["enabled"]?.GetValue<bool>() ?? true;
+                using var ms = entry.Open();
+                ReadTiles(ms, l.Mask.Tiles, doc, l.Name + " (mask)");
+            }
+            return l;
         }
-        int active = json["activeLayer"]?.GetValue<int>() ?? doc.Layers.Count - 1;
-        doc.ActiveLayer = doc.Layers[Math.Clamp(active, 0, doc.Layers.Count - 1)];
+        foreach (var node in layers) doc.AddLayerRaw(ReadNode(node!, 0));
+        if (!doc.RasterLayers().Any()) throw new InvalidDataException("The project has no layers with pixels.");
+        var activeId = Guid.TryParse(json["activeId"]?.GetValue<string>(), out var aid) ? aid : Guid.Empty;
+        doc.ActiveLayer = doc.AllLayers().FirstOrDefault(l => l.Id == activeId)
+            ?? (json["activeLayer"]?.GetValue<int>() is int ai && ai >= 0 && ai < doc.Layers.Count ? doc.Layers[ai] : doc.Layers[^1]); // version 1
         return doc;
     }
 
@@ -242,8 +298,11 @@ public static class ProjectFile
     // Blend modes are saved by name (readable, and safe if the enum is ever reordered by mistake).
     private static string BlendName(BlendMode m) => JsonNamingPolicy.CamelCase.ConvertName(m.ToString());
 
-    private static BlendMode ParseBlend(string? name) =>
-        name != null && Enum.TryParse<BlendMode>(name, ignoreCase: true, out var m) ? m : BlendMode.Normal;
+    private static BlendMode ParseBlend(string? name, bool isGroup)
+    {
+        var m = name != null && Enum.TryParse<BlendMode>(name, ignoreCase: true, out var b) ? b : isGroup ? BlendMode.PassThrough : BlendMode.Normal;
+        return m == BlendMode.PassThrough && !isGroup ? BlendMode.Normal : m; // pass through only means something for groups
+    }
 
     public static void TryDelete(string path)
     {

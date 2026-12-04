@@ -1,8 +1,8 @@
 namespace BadPix.Core;
 
 /// <summary>
-/// An image being edited: a stack of raster layers, bottom first (increment 2a: BGRA8, no groups or masks yet).
-/// The model is plain data: no GPU or UI references in here.
+/// An image being edited: a tree of layers and groups, bottom first at every level (BGRA8). The model is plain data:
+/// no GPU or UI references in here.
 /// </summary>
 public sealed class Document
 {
@@ -27,21 +27,57 @@ public sealed class Document
     public int TilesX => Tile.CountFor(Width);
     public int TilesY => Tile.CountFor(Height);
 
-    /// <summary>The layers, bottom first.</summary>
+    /// <summary>Most groups inside groups we allow (the GPU compositor keeps a stack this deep).</summary>
+    public const int MaxDepth = 8;
+
+    /// <summary>The top-level layers and groups, bottom first.</summary>
     public IReadOnlyList<Layer> Layers => _layers;
 
-    /// <summary>The layer brushes paint on. Never null while the document has layers.</summary>
+    /// <summary>Every layer and group, depth first (a group before its children).</summary>
+    public IEnumerable<Layer> AllLayers() => _layers.SelectMany(l => l.SelfAndDescendants());
+
+    /// <summary>The layer (or group) brushes and layer commands work on. Never null while the document has layers.</summary>
     public Layer ActiveLayer
     {
         get => _active ?? _layers[^1];
         set
         {
-            if (!_layers.Contains(value)) throw new ArgumentException("That layer isn't in this document.");
+            if (!AllLayers().Contains(value)) throw new ArgumentException("That layer isn't in this document.");
+            if (_active != value) EditMask = false;
             _active = value;
             ActiveLayerChanged?.Invoke();
         }
     }
     private Layer? _active;
+
+    /// <summary>True while brushes paint into the active layer's mask instead of its pixels.</summary>
+    public bool EditMask
+    {
+        get => _editMask && _active?.Mask != null;
+        set => _editMask = value;
+    }
+    private bool _editMask;
+
+    /// <summary>The group containing <paramref name="l"/>, or null at the top level.</summary>
+    public Layer? ParentOf(Layer l) => AllLayers().FirstOrDefault(g => g.ChildList.Contains(l));
+
+    /// <summary>The list <paramref name="l"/> sits in (its group's children, or the top level).</summary>
+    internal List<Layer> SiblingsOf(Layer l) => ParentOf(l)?.ChildList ?? _layers;
+
+    /// <summary>How many groups contain <paramref name="l"/> (0 at the top level).</summary>
+    public int DepthOf(Layer l)
+    {
+        int d = 0;
+        for (var p = ParentOf(l); p != null; p = ParentOf(p)) d++;
+        return d;
+    }
+
+    /// <summary>Visible on screen: itself and every group around it visible.</summary>
+    public bool IsEffectivelyVisible(Layer l)
+    {
+        for (Layer? x = l; x != null; x = ParentOf(x)) if (!x.Visible) return false;
+        return true;
+    }
 
     public event Action? ActiveLayerChanged;
 
@@ -55,25 +91,36 @@ public sealed class Document
 
     public bool Contains(TileKey k) => k.X >= 0 && k.Y >= 0 && k.X < TilesX && k.Y < TilesY;
 
-    public int IndexOf(Layer l) => _layers.IndexOf(l);
+    /// <summary>Position of <paramref name="l"/> among its siblings (0 = bottom).</summary>
+    public int IndexOf(Layer l) => SiblingsOf(l).IndexOf(l);
 
     // ------------------------------------------------------------------ structure (used by LayerOps and undo)
 
-    public LayerStackState CaptureStack() => new(_layers.Select(LayerState.Of).ToList(), ActiveLayer.Id);
+    public LayerStackState CaptureStack() =>
+        new(_layers.ToList(), AllLayers().Select(LayerState.Of).ToList(), ActiveLayer.Id, EditMask);
 
     public void RestoreStack(LayerStackState s)
     {
         _layers.Clear();
-        foreach (var ls in s.Layers) { ls.ApplyTo(ls.Layer); _layers.Add(ls.Layer); }
-        _active = _layers.FirstOrDefault(l => l.Id == s.ActiveId) ?? _layers.LastOrDefault();
+        _layers.AddRange(s.Root);
+        foreach (var ls in s.Nodes) ls.ApplyTo(ls.Layer);
+        _active = AllLayers().FirstOrDefault(l => l.Id == s.ActiveId) ?? _layers.LastOrDefault();
+        _editMask = s.EditMask;
         ActiveLayerChanged?.Invoke();
     }
 
-    /// <summary>Adds a layer without recording history (building documents, loading files).</summary>
+    /// <summary>Adds a layer at the top level without recording history (building documents, loading files).</summary>
     public void AddLayerRaw(Layer l, int? index = null)
     {
         _layers.Insert(index ?? _layers.Count, l);
         _active ??= l;
+    }
+
+    /// <summary>Adds a layer inside a group without recording history (loading files).</summary>
+    public static void AddChildRaw(Layer group, Layer child)
+    {
+        if (!group.IsGroup) throw new ArgumentException("Only groups have children.");
+        group.ChildList.Add(child);
     }
 
     // ------------------------------------------------------------------ creation & pixels
@@ -152,6 +199,9 @@ public sealed class Document
 
     /// <summary>The visible image (all layers composited) as one BGRA8 straight-alpha buffer, by the CPU reference.</summary>
     public byte[] ToBgra() => ReferenceCompositor.Composite(this);
+
+    /// <summary>The layers that have pixels (no groups), depth first.</summary>
+    public IEnumerable<Layer> RasterLayers() => AllLayers().Where(l => !l.IsGroup);
 
     internal int CheckedBufferSize() =>
         (long)Width * Height * 4 <= int.MaxValue ? Width * Height * 4 : throw new InvalidOperationException("Image too large for a single buffer.");

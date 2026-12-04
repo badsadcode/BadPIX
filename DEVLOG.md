@@ -44,3 +44,13 @@ compute shader, every blend mode checked against the CPU reference. 52 tests.
 "Recover unsaved work?" → the stroke came back.
 **Blooper:** the test save dialog ignored the typed path and saved `Untitled.badpix` onto Tom's Desktop. Moved away
 again; the typing went through the clipboard, so Tom's clipboard may have been replaced.
+
+## #6 · 2026-12-04 · "Folders and stencils"
+
+**Built:** layer groups (nested, opacity, blend modes, pass-through), masks on layers and groups painted with the
+brush, group/ungroup, moving in and out of groups, apply/delete/disable mask, flatten, `.badpix` format 2 (still reads
+format 1). GPU compositor rewritten to run the layer tree as an op list; checked against the CPU reference. 62 tests.
+**Checked by hand:** creating a group with Ctrl+G (pass-through, indented in the panel). The mask test by hand got
+interrupted (Tom was using the computer), so masks are covered by the automated tests only for now.
+**Blooper:** two new panel buttons silently didn't appear: the icon characters in the source were stored as raw glyphs,
+so a text replacement looking for `` found nothing.

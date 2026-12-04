@@ -109,7 +109,17 @@
                     <MenuItem Header="_Duplicate layer" InputGestureText="Ctrl+J" Click="LayerDuplicate_Click"/>
                     <MenuItem Header="De_lete layer" Click="LayerDelete_Click"/>
                     <Separator/>
+                    <MenuItem Header="New _group" Click="LayerNewGroup_Click"/>
+                    <MenuItem Header="_Group layer" InputGestureText="Ctrl+G" Click="LayerGroup_Click"/>
+                    <MenuItem Header="U_ngroup" InputGestureText="Ctrl+Shift+G" Click="LayerUngroup_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Add _mask" Click="MaskAdd_Click"/>
+                    <MenuItem Header="Mask on / off" Click="MaskToggle_Click"/>
+                    <MenuItem Header="Apply mask" Click="MaskApply_Click"/>
+                    <MenuItem Header="Delete mask" Click="MaskDelete_Click"/>
+                    <Separator/>
                     <MenuItem Header="_Merge down" InputGestureText="Ctrl+E" Click="LayerMerge_Click"/>
+                    <MenuItem Header="_Flatten image" Click="LayerFlatten_Click"/>
                     <Separator/>
                     <MenuItem Header="Move _up" InputGestureText="Ctrl+]" Click="LayerUp_Click"/>
                     <MenuItem Header="Move do_wn" InputGestureText="Ctrl+[" Click="LayerDown_Click"/>

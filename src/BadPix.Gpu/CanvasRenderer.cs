@@ -80,16 +80,18 @@ internal struct MergeCB
 [StructLayout(LayoutKind.Sequential)]
 internal struct CompositeCB
 {
-    public uint TilesX; public int DocW, DocH; public uint LayerCount;
-    public uint StrokeLayer, StrokeMode; public float StrokeOpacity; public uint Pad;
+    public uint TilesX; public int DocW, DocH; public uint OpCount;
+    public uint StrokeMode; public float StrokeOpacity; public uint Pad0, Pad1;
     public float StrokeR, StrokeG, StrokeB, StrokeA;
 }
 
-/// <summary>Matches struct LayerInfo in the shader.</summary>
+/// <summary>Matches struct Op in the shader: one step of the flattened layer tree.</summary>
 [StructLayout(LayoutKind.Sequential)]
-internal struct LayerInfoGpu
+internal struct OpGpu
 {
-    public uint IndOffset; public float Opacity; public uint Blend, Flags;
+    public const uint Layer = 0, Begin = 1, End = 2, NoTable = 0xFFFFFFFF;
+    public const uint FlagLockAlpha = 1, FlagPassThrough = 2, FlagStrokePixels = 4, FlagStrokeMask = 8;
+    public uint Kind, Ind, MaskInd; public float Opacity; public uint Blend, Flags, Pad0, Pad1;
 }
 
 [StructLayout(LayoutKind.Sequential)]

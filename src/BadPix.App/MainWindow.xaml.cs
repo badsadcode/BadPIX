@@ -49,6 +49,7 @@ public partial class MainWindow : Window
         _canvas.PointerMoved += UpdateStatus;
         _canvas.DocumentEdited += OnDocumentEdited;
         _canvas.Notice += ShowNotice;
+        _canvas.LayersChanged += OnDocumentEdited;
         Layers.Attach(_canvas);
         Layers.Notice += ShowNotice;
         _canvas.DocumentEdited += Layers.RefreshActiveThumbnail;
@@ -180,6 +181,8 @@ public partial class MainWindow : Window
             case Key.N when ctrl && shift: _canvas.Apply(LayerOps.Add(_canvas.Document)); break;
             case Key.J when ctrl: _canvas.Apply(LayerOps.Duplicate(_canvas.Document)); break;
             case Key.E when ctrl: LayerMerge_Click(this, e); break;
+            case Key.G when ctrl && shift: LayerUngroup_Click(this, e); break;
+            case Key.G when ctrl: LayerGroup_Click(this, e); break;
             case Key.OemCloseBrackets when ctrl: _canvas.Apply(LayerOps.Move(_canvas.Document, +1)); break;
             case Key.OemOpenBrackets when ctrl: _canvas.Apply(LayerOps.Move(_canvas.Document, -1)); break;
             case Key.OemCloseBrackets when alt: _canvas.SelectRelative(+1); break;
@@ -223,7 +226,9 @@ public partial class MainWindow : Window
         bool dirty = doc.History.Revision != _savedRevision;
         Title = $"{(dirty ? "● " : "")}{doc.Title} — BadPIX";   // still used by the taskbar and Alt+Tab
         TitleText.Text = $"{(dirty ? "● " : "")}{doc.Title}";
-        StatusDoc.Text = $"{doc.Width} × {doc.Height} px · 8-bit RGBA · {doc.Layers.Count} layer{(doc.Layers.Count == 1 ? "" : "s")}";
+        int layerCount = doc.RasterLayers().Count();
+        StatusDoc.Text = $"{doc.Width} × {doc.Height} px · 8-bit RGBA · {layerCount} layer{(layerCount == 1 ? "" : "s")}" +
+                         (doc.EditMask ? $" · painting the mask of \"{doc.ActiveLayer.Name}\"" : "");
         UndoItem.Header = doc.History.UndoLabel is { } u ? $"_Undo {u}" : "_Undo";
         RedoItem.Header = doc.History.RedoLabel is { } r ? $"_Redo {r}" : "_Redo";
         UndoItem.IsEnabled = doc.History.CanUndo;
@@ -284,8 +289,38 @@ public partial class MainWindow : Window
     }
     private void LayerMerge_Click(object sender, RoutedEventArgs e)
     {
-        if (!_canvas.Apply(LayerOps.MergeDown(_canvas.Document))) ShowNotice("Merge down needs a visible layer below a visible active layer.");
+        if (!LayerOps.CanMergeDown(_canvas.Document, out var why)) { ShowNotice(why); return; }
+        _canvas.Apply(LayerOps.MergeDown(_canvas.Document));
     }
+    private void LayerNewGroup_Click(object sender, RoutedEventArgs e) => _canvas.Apply(LayerOps.AddGroup(_canvas.Document));
+    private void LayerGroup_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canvas.Apply(LayerOps.GroupActive(_canvas.Document))) ShowNotice($"Groups can be nested up to {Document.MaxDepth} deep.");
+    }
+    private void LayerUngroup_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canvas.Apply(LayerOps.Ungroup(_canvas.Document))) ShowNotice("Select a group to ungroup it.");
+    }
+    private void MaskAdd_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canvas.Apply(LayerOps.AddMask(_canvas.Document))) ShowNotice("This layer already has a mask.");
+        else ShowNotice("Painting the mask now: black hides, white shows. Click the layer's picture to paint pixels again.");
+    }
+    private void MaskToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canvas.Apply(LayerOps.ToggleMaskEnabled(_canvas.Document))) ShowNotice("This layer has no mask.");
+    }
+    private void MaskApply_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canvas.Apply(LayerOps.ApplyMask(_canvas.Document)))
+            ShowNotice(_canvas.Document.ActiveLayer.IsGroup ? "A group's mask can't be applied (a group has no pixels of its own)." : "This layer has no mask.");
+    }
+    private void MaskDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canvas.Apply(LayerOps.DeleteMask(_canvas.Document))) ShowNotice("This layer has no mask.");
+    }
+    private void LayerFlatten_Click(object sender, RoutedEventArgs e) =>
+        _canvas.Apply(LayerOps.Flatten(_canvas.Document, _canvas.ReadComposite()));
     private void LayerUp_Click(object sender, RoutedEventArgs e) => _canvas.Apply(LayerOps.Move(_canvas.Document, +1));
     private void LayerDown_Click(object sender, RoutedEventArgs e) => _canvas.Apply(LayerOps.Move(_canvas.Document, -1));
     private void LayerSelectUp_Click(object sender, RoutedEventArgs e) => _canvas.SelectRelative(+1);

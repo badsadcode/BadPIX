@@ -491,3 +491,20 @@ in). The display shows only the composite. Every blend mode is tested against th
 Known limits: the composite is 8-bit straight alpha, so its zoomed-out mipmaps can show slight fringes at transparent
 edges; the 4096-tile pool has no eviction to system memory yet (painting beyond it is refused with a message);
 merge down runs on the CPU (fine up to 4K, slow-ish at 8K); groups and masks are increment 2b.
+
+## Implementation status (increment 2b: groups and masks, 2026-12-04)
+
+Built: nested groups (up to 8 deep) with opacity, blend mode or pass-through; masks on layers and groups, painted with
+the normal brush (grey = brightness of the brush colour, the eraser paints black); group / ungroup, moving in and out
+of groups, duplicate/delete with contents, apply / delete / disable mask, merge down honouring the upper mask, flatten.
+`.badpix` format 2 (nested `children`, `masks/*.bin`); format 1 still opens.
+
+Compositing semantics (documented in `ReferenceCompositor`): isolated groups composite their children onto
+transparency and blend the result; pass-through groups composite onto the backdrop and fade back towards it by
+(1 − opacity × mask). The GPU runs the visible tree as an op list (layer / begin group / end group) with a per-pixel
+stack; tested against the CPU reference with nested isolated and pass-through groups, masks, a disabled mask, a hidden
+group and live mask strokes.
+
+Known limits: masks are stored as BGRA tiles (R=G=B) rather than 8-bit, 4× the memory (simple: same pool, brush and
+file code); dragging layers between groups is by Ctrl+[ ] and the buttons, not drag-and-drop yet; folding a group is
+saved but not undoable (view state).

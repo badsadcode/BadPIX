@@ -20,6 +20,8 @@ public enum BlendMode
     Difference = 10,
     Exclusion = 11,
     Add = 12,
+    /// <summary>Groups only: the layers inside blend straight onto what's below, as if there were no group.</summary>
+    PassThrough = 13,
 }
 
 /// <summary>
@@ -28,7 +30,10 @@ public enum BlendMode
 /// </summary>
 public static class BlendMath
 {
-    public static readonly BlendMode[] All = Enum.GetValues<BlendMode>();
+    /// <summary>Modes a raster layer can use.</summary>
+    public static readonly BlendMode[] All = Enum.GetValues<BlendMode>().Where(m => m != BlendMode.PassThrough).ToArray();
+    /// <summary>Modes a group can use (pass through first: it's the default).</summary>
+    public static readonly BlendMode[] ForGroups = [BlendMode.PassThrough, .. All];
 
     public static string DisplayName(BlendMode m) => m switch
     {
@@ -37,6 +42,7 @@ public static class BlendMath
         BlendMode.HardLight => "Hard light",
         BlendMode.SoftLight => "Soft light",
         BlendMode.Add => "Add (linear dodge)",
+        BlendMode.PassThrough => "Pass through",
         _ => m.ToString(),
     };
 
@@ -66,6 +72,18 @@ public static class BlendMath
         if (cs <= 0.5f) return cb - (1 - 2 * cs) * cb * (1 - cb);
         float d = cb <= 0.25f ? ((16 * cb - 12) * cb + 4) * cb : MathF.Sqrt(cb);
         return cb + (2 * cs - 1) * (d - cb);
+    }
+
+    /// <summary>
+    /// Pass-through groups: the backdrop with the group's layers on it, faded back towards the plain backdrop by
+    /// <paramref name="t"/> (group opacity × mask). Interpolated premultiplied, so transparent pixels don't darken.
+    /// </summary>
+    public static (float R, float G, float B, float A) LerpPremul((float R, float G, float B, float A) a, (float R, float G, float B, float A) b, float t)
+    {
+        float pa = a.A + (b.A - a.A) * t;
+        if (pa <= 0) return (0, 0, 0, 0);
+        float P(float ca, float cb) => (ca * a.A + (cb * b.A - ca * a.A) * t) / pa;
+        return (P(a.R, b.R), P(a.G, b.G), P(a.B, b.B), pa);
     }
 
     /// <summary>

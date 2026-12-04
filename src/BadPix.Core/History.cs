@@ -1,7 +1,14 @@
 namespace BadPix.Core;
 
-/// <summary>A changed tile of a layer: what it was and what it became (null = transparent, no tile).</summary>
-public readonly record struct TileChange(Layer Layer, TileKey Key, TileData? Before, TileData? After);
+/// <summary>
+/// A changed tile of a layer's pixels (or of its mask when <paramref name="Mask"/>): what it was and what it became
+/// (null = the default: transparent pixels, white mask).
+/// </summary>
+public readonly record struct TileChange(Layer Layer, TileKey Key, TileData? Before, TileData? After, bool Mask = false)
+{
+    /// <summary>The tile set this change applies to, or null when the mask it was made on no longer exists.</summary>
+    public TileSet? Target => Mask ? Layer.Mask?.Tiles : Layer.Tiles;
+}
 
 /// <summary>
 /// One undoable step: changed tiles (any layers) and/or a change to the layer stack (added, removed, reordered layers,
@@ -42,7 +49,7 @@ public sealed class HistoryStep
 /// <summary>What undo and redo change: the document, plus anything that mirrors it (the GPU copy).</summary>
 public interface IHistoryTarget
 {
-    void SetTile(Layer layer, TileKey key, TileData? tile);
+    void SetTile(Layer layer, TileKey key, TileData? tile, bool mask);
     void RestoreStack(LayerStackState state);
 }
 
@@ -112,7 +119,7 @@ public sealed class History
         _undo.RemoveLast();
         var step = node.Value;
         if (step.StackBefore != null) target.RestoreStack(step.StackBefore);
-        for (int i = step.Tiles.Count - 1; i >= 0; i--) target.SetTile(step.Tiles[i].Layer, step.Tiles[i].Key, step.Tiles[i].Before);
+        for (int i = step.Tiles.Count - 1; i >= 0; i--) { var t = step.Tiles[i]; target.SetTile(t.Layer, t.Key, t.Before, t.Mask); }
         step.PushedUtc = DateTime.MinValue; // never merge into a step that was undone and redone
         _redo.Push(step);
         Changed?.Invoke();
@@ -123,7 +130,7 @@ public sealed class History
     {
         if (!_redo.TryPop(out var step)) return null;
         if (step.StackAfter != null) target.RestoreStack(step.StackAfter);
-        foreach (var t in step.Tiles) target.SetTile(t.Layer, t.Key, t.After);
+        foreach (var t in step.Tiles) target.SetTile(t.Layer, t.Key, t.After, t.Mask);
         _undo.AddLast(step);
         Changed?.Invoke();
         return step;
@@ -133,6 +140,6 @@ public sealed class History
 /// <summary>Undo/redo straight onto a document (no GPU): tests, tools.</summary>
 public sealed class DocumentHistoryTarget(Document doc) : IHistoryTarget
 {
-    public void SetTile(Layer layer, TileKey key, TileData? tile) => layer.Tiles.Set(key, tile);
+    public void SetTile(Layer layer, TileKey key, TileData? tile, bool mask) => (mask ? layer.Mask?.Tiles : layer.Tiles)?.Set(key, tile);
     public void RestoreStack(LayerStackState state) => doc.RestoreStack(state);
 }

@@ -88,7 +88,7 @@ public class ProjectTests
             var bad = ProjectSnapshot.Of(Sample());
             var broken = new ProjectSnapshot
             {
-                Id = bad.Id, Width = 10, Height = 10, ActiveIndex = 0, Layers = bad.Layers,
+                Id = bad.Id, Width = 10, Height = 10, ActiveId = bad.ActiveId, Layers = bad.Layers,
             };
             Assert.ThrowsAny<Exception>(() => ProjectFile.Save(broken, path));
             Assert.Equal(good, File.ReadAllBytes(path));
@@ -102,7 +102,7 @@ public class ProjectTests
     {
         var ms = new MemoryStream();
         ProjectFile.Write(ProjectSnapshot.Of(Sample()), ms);
-        var patched = RewriteDocumentJson(ms.ToArray(), j => j.Replace("\"version\": 1", "\"version\": 99"));
+        var patched = RewriteDocumentJson(ms.ToArray(), j => j.Replace("\"version\": 2", "\"version\": 99"));
         var ex = Assert.Throws<InvalidDataException>(() => ProjectFile.Read(new MemoryStream(patched)));
         Assert.Contains("newer BadPIX", ex.Message);
     }

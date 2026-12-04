@@ -82,7 +82,7 @@ public class LayerTests
         using var g = new DocumentGpu(renderer, doc);
         g.BeginStroke(new BrushSettings { Size = 30, Color = (255, 0, 0) }, doc.ActiveLayer);
         g.AddDabs([new Dab(100, 100, 15, 1, 1)]);
-        var (layer, tiles) = g.CommitStroke();
+        var (layer, _, tiles) = g.CommitStroke();
         Assert.Same(doc.Layers[1], layer);
         foreach (var (k, px) in tiles) layer!.Tiles.Set(k, TileData.Wrap(px));
         Assert.Same(bottomTile, bottom.Tiles.Get(new TileKey(0, 0)));

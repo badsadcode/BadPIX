@@ -50,12 +50,13 @@ public sealed class DocumentGpu : IDisposable
     private readonly List<(ID3D11Texture2D Tex, ID3D11ShaderResourceView Srv, ID3D11RenderTargetView?[] Rtv)> _pages = [];
     private readonly Stack<int> _freeSlots = new();
     private int _nextSlot;
-    private readonly Dictionary<Layer, int[]> _slots = [];   // per layer: tile index → slot, −1 = none
+    // per layer pixels and per mask: tile index → slot, −1 = none (the default: transparent pixels, white mask)
+    private readonly Dictionary<(Layer Layer, bool Mask), int[]> _slots = [];
 
-    // buffers describing the stack to the composite shader
-    private ID3D11Buffer? _indirect, _layerInfo, _tileList;
-    private ID3D11ShaderResourceView? _indirectSrv, _layerInfoSrv, _tileListSrv;
-    private int _indirectCapacity, _layerInfoCapacity;
+    // buffers describing the tree to the composite shader
+    private ID3D11Buffer? _indirect, _ops, _tileList;
+    private ID3D11ShaderResourceView? _indirectSrv, _opsSrv, _tileListSrv;
+    private int _indirectCapacity, _opsCapacity, _opCount;
     private bool _stackDirty = true;
     private readonly HashSet<int> _dirtyTiles = [];
 
@@ -67,6 +68,7 @@ public sealed class DocumentGpu : IDisposable
     private readonly HashSet<TileKey> _strokeTiles = [];
     private BrushSettings? _strokeBrush;
     private Layer? _strokeLayer;
+    private bool _strokeOnMask;
 
     private ID3D11Device Device => _r.Gpu.Device;
     private ID3D11DeviceContext Ctx => _r.Gpu.Context;
@@ -129,28 +131,37 @@ public sealed class DocumentGpu : IDisposable
     /// </summary>
     public void SyncLayers()
     {
-        var present = new HashSet<Layer>(_doc.Layers);
-        foreach (var gone in _slots.Keys.Where(l => !present.Contains(l)).ToList())
+        var wanted = new HashSet<(Layer, bool)>();
+        foreach (var l in _doc.AllLayers())
+        {
+            if (!l.IsGroup) wanted.Add((l, false));
+            if (l.Mask != null) wanted.Add((l, true));
+        }
+        foreach (var gone in _slots.Keys.Where(k => !wanted.Contains(k)).ToList())
         {
             foreach (var s in _slots[gone]) if (s >= 0) _freeSlots.Push(s);
             _slots.Remove(gone);
         }
-        foreach (var layer in _doc.Layers)
+        foreach (var key in wanted)
         {
-            if (_slots.ContainsKey(layer)) continue;
+            if (_slots.ContainsKey(key)) continue;
             var table = new int[_tileCount];
             Array.Fill(table, -1);
-            _slots[layer] = table;
-            foreach (var (k, t) in layer.Tiles.Tiles) if (_doc.Contains(k)) Upload(layer, k, t);
+            _slots[key] = table;
+            var tiles = key.Item2 ? key.Item1.Mask!.Tiles : key.Item1.Tiles;
+            foreach (var (k, t) in tiles.Tiles) if (_doc.Contains(k)) Upload(key.Item1, k, t, key.Item2);
         }
         _stackDirty = true;
         InvalidateAll();
     }
 
-    /// <summary>Copies a layer tile's pixels to the GPU (null = transparent).</summary>
-    public unsafe void Upload(Layer layer, TileKey key, TileData? tile)
+    /// <summary>
+    /// Copies a tile of a layer's pixels (or of its mask) to the GPU; null = the default (transparent / white), which
+    /// frees the slot.
+    /// </summary>
+    public unsafe void Upload(Layer layer, TileKey key, TileData? tile, bool mask = false)
     {
-        if (!_slots.TryGetValue(layer, out var table)) return; // not in the stack (yet): SyncLayers uploads it
+        if (!_slots.TryGetValue((layer, mask), out var table)) return; // not in the tree (yet): SyncLayers uploads it
         int ti = TileIndex(key);
         if (tile == null)
         {
@@ -213,43 +224,70 @@ public sealed class DocumentGpu : IDisposable
         _compositeSliceSrv[slice] ??= Device.CreateShaderResourceView(_composite,
             new ShaderResourceViewDescription(_composite, ShaderResourceViewDimension.Texture2DArray, Format.R8G8B8A8_UNorm, 0, Mips, (uint)slice, 1));
 
+    /// <summary>
+    /// Rebuilds what the composite shader reads: all lookup tables in one buffer, and the visible layer tree flattened
+    /// into ops (layer / begin group / end group). Hidden layers and groups are simply left out.
+    /// </summary>
     private void UpdateStackBuffers()
     {
-        var layers = _doc.Layers;
-        int indSize = Math.Max(1, layers.Count) * _tileCount;
-        var ind = new uint[indSize];
-        var infos = new LayerInfoGpu[Math.Max(1, layers.Count)];
-        for (int i = 0; i < layers.Count; i++)
+        var offsets = new Dictionary<(Layer, bool), uint>();
+        var ind = new uint[Math.Max(1, _slots.Count) * _tileCount];
+        int n = 0;
+        foreach (var (key, table) in _slots)
         {
-            var l = layers[i];
-            var table = _slots[l];
-            int off = i * _tileCount;
-            for (int t = 0; t < _tileCount; t++) ind[off + t] = (uint)(table[t] + 1);
-            infos[i] = new LayerInfoGpu
-            {
-                IndOffset = (uint)off, Opacity = l.Opacity, Blend = (uint)l.Blend,
-                Flags = (l.Visible ? 1u : 0u) | (l.LockAlpha ? 2u : 0u),
-            };
+            offsets[key] = (uint)(n * _tileCount);
+            for (int t = 0; t < _tileCount; t++) ind[n * _tileCount + t] = (uint)(table[t] + 1);
+            n++;
         }
-        if (_indirect == null || _indirectCapacity < indSize)
+        var ops = new List<OpGpu>();
+        void Emit(IReadOnlyList<Layer> layers)
+        {
+            foreach (var l in layers)
+            {
+                if (!l.Visible) continue;
+                uint maskInd = l.HasActiveMask ? offsets[(l, true)] : OpGpu.NoTable;
+                uint strokeFlags = _strokeBrush != null && _strokeLayer == l ? (_strokeOnMask ? OpGpu.FlagStrokeMask : OpGpu.FlagStrokePixels) : 0;
+                if (strokeFlags == OpGpu.FlagStrokeMask && maskInd == OpGpu.NoTable) maskInd = offsets[(l, true)]; // painting a disabled mask: show it while painting
+                if (l.IsGroup)
+                {
+                    uint pass = l.Blend == BlendMode.PassThrough ? OpGpu.FlagPassThrough : 0;
+                    ops.Add(new OpGpu { Kind = OpGpu.Begin, Flags = pass, MaskInd = OpGpu.NoTable });
+                    Emit(l.Children);
+                    ops.Add(new OpGpu { Kind = OpGpu.End, MaskInd = maskInd, Opacity = l.Opacity, Blend = (uint)l.Blend, Flags = pass | strokeFlags });
+                }
+                else
+                {
+                    ops.Add(new OpGpu
+                    {
+                        Kind = OpGpu.Layer, Ind = offsets[(l, false)], MaskInd = maskInd, Opacity = l.Opacity, Blend = (uint)l.Blend,
+                        Flags = (l.LockAlpha ? OpGpu.FlagLockAlpha : 0) | strokeFlags,
+                    });
+                }
+            }
+        }
+        Emit(_doc.Layers);
+        _opCount = ops.Count;
+        var opArray = ops.Count > 0 ? ops.ToArray() : [new OpGpu()];
+
+        if (_indirect == null || _indirectCapacity < ind.Length)
         {
             _indirectSrv?.Dispose(); _indirect?.Dispose();
-            _indirectCapacity = Math.Max(indSize, _tileCount * 8);
+            _indirectCapacity = Math.Max(ind.Length, _tileCount * 8);
             _indirect = Device.CreateBuffer(new BufferDescription((uint)(_indirectCapacity * 4), BindFlags.ShaderResource, ResourceUsage.Default,
                 CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 4));
             _indirectSrv = Device.CreateShaderResourceView(_indirect);
         }
-        if (_layerInfo == null || _layerInfoCapacity < infos.Length)
+        if (_ops == null || _opsCapacity < opArray.Length)
         {
-            _layerInfoSrv?.Dispose(); _layerInfo?.Dispose();
-            _layerInfoCapacity = Math.Max(infos.Length, 32);
-            int stride = Marshal.SizeOf<LayerInfoGpu>();
-            _layerInfo = Device.CreateBuffer(new BufferDescription((uint)(_layerInfoCapacity * stride), BindFlags.ShaderResource, ResourceUsage.Default,
+            _opsSrv?.Dispose(); _ops?.Dispose();
+            _opsCapacity = Math.Max(opArray.Length, 64);
+            int stride = Marshal.SizeOf<OpGpu>();
+            _ops = Device.CreateBuffer(new BufferDescription((uint)(_opsCapacity * stride), BindFlags.ShaderResource, ResourceUsage.Default,
                 CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, (uint)stride));
-            _layerInfoSrv = Device.CreateShaderResourceView(_layerInfo);
+            _opsSrv = Device.CreateShaderResourceView(_ops);
         }
         UpdateBuffer(_indirect, ind);
-        UpdateBuffer(_layerInfo, infos);
+        UpdateBuffer(_ops, opArray);
         _stackDirty = false;
     }
 
@@ -275,11 +313,9 @@ public sealed class DocumentGpu : IDisposable
         UpdateBuffer(_tileList!, tiles);
 
         var brush = _strokeBrush;
-        int strokeIndex = _strokeLayer != null ? _doc.IndexOf(_strokeLayer) : -1;
         var cb = new CompositeCB
         {
-            TilesX = (uint)_doc.TilesX, DocW = _doc.Width, DocH = _doc.Height, LayerCount = (uint)_doc.Layers.Count,
-            StrokeLayer = brush != null && strokeIndex >= 0 ? (uint)strokeIndex : 0xFFFFFFFF,
+            TilesX = (uint)_doc.TilesX, DocW = _doc.Width, DocH = _doc.Height, OpCount = (uint)_opCount,
             StrokeMode = brush?.Mode == BrushMode.Erase ? 1u : 0u, StrokeOpacity = brush?.Opacity ?? 0,
             StrokeR = (brush?.Color.R ?? 0) / 255f, StrokeG = (brush?.Color.G ?? 0) / 255f, StrokeB = (brush?.Color.B ?? 0) / 255f, StrokeA = 1,
         };
@@ -288,7 +324,7 @@ public sealed class DocumentGpu : IDisposable
         Ctx.CSSetConstantBuffer(0, _r.CompositeConstants);
         Ctx.CSSetShaderResource(0, _tileListSrv!);
         Ctx.CSSetShaderResource(1, _indirectSrv!);
-        Ctx.CSSetShaderResource(2, _layerInfoSrv!);
+        Ctx.CSSetShaderResource(2, _opsSrv!);
         Ctx.CSSetShaderResource(3, _maskSrv);
         for (int p = 0; p < MaxPages; p++) Ctx.CSSetShaderResource((uint)(4 + p), p < _pages.Count ? _pages[p].Srv : null!);
         Ctx.CSSetUnorderedAccessView(0, _compositeUav);
@@ -340,12 +376,15 @@ public sealed class DocumentGpu : IDisposable
 
     // ------------------------------------------------------------------ strokes
 
-    public void BeginStroke(BrushSettings brush, Layer layer)
+    /// <param name="mask">Paint into the layer's mask (the brush should be grey, mode Paint).</param>
+    public void BeginStroke(BrushSettings brush, Layer layer, bool mask = false)
     {
         if (_strokeBrush != null) CancelStroke();
         _strokeBrush = brush;
         _strokeLayer = layer;
+        _strokeOnMask = mask;
         _strokeTiles.Clear();
+        _stackDirty = true; // the op list marks where the live stroke goes
     }
 
     /// <summary>Accumulates dabs into the stroke mask, in order. Returns the dirty area in document pixels.</summary>
@@ -389,33 +428,37 @@ public sealed class DocumentGpu : IDisposable
         _strokeBrush = null;
         _strokeLayer = null;
         _strokeTiles.Clear();
+        _stackDirty = true;
         Ctx.ClearUnorderedAccessView(_maskUav, new Color4(0, 0, 0, 0));
     }
 
     /// <summary>
-    /// Merges the stroke into the layer's tiles and reads the touched tiles back. Returns the layer and the new pixels of
-    /// every touched tile; the caller turns them into <see cref="TileData"/> and an undo step (and calls
-    /// <see cref="Upload"/> for tiles that ended up empty, which frees their GPU slot).
+    /// Merges the stroke into the layer's tiles (or its mask's) and reads the touched tiles back. Returns the layer,
+    /// whether it was the mask, and the new pixels of every touched tile; the caller turns them into
+    /// <see cref="TileData"/> and an undo step (and calls <see cref="Upload"/> for tiles that ended up as the default,
+    /// which frees their GPU slot).
     /// </summary>
-    public (Layer? Layer, Dictionary<TileKey, byte[]> Tiles) CommitStroke()
+    public (Layer? Layer, bool Mask, Dictionary<TileKey, byte[]> Tiles) CommitStroke()
     {
         var result = new Dictionary<TileKey, byte[]>();
         var layer = _strokeLayer;
-        if (_strokeBrush is not { } brush || layer == null || !_slots.TryGetValue(layer, out var table))
+        bool mask = _strokeOnMask;
+        if (_strokeBrush is not { } brush || layer == null || !_slots.TryGetValue((layer, mask), out var table))
         {
             CancelStroke();
-            return (layer, result);
+            return (layer, mask, result);
         }
         var keys = _strokeTiles.ToList();
         _strokeBrush = null;
         _strokeLayer = null;
         _strokeTiles.Clear();
-        if (keys.Count == 0) return (layer, result);
+        _stackDirty = true;
+        if (keys.Count == 0) return (layer, mask, result);
 
         var cb = new MergeCB
         {
             R = brush.Color.R / 255f, G = brush.Color.G / 255f, B = brush.Color.B / 255f, Opacity = brush.Opacity,
-            Mode = brush.Mode == BrushMode.Erase ? 1u : 0u, LockAlpha = layer.LockAlpha ? 1u : 0u,
+            Mode = brush.Mode == BrushMode.Erase ? 1u : 0u, LockAlpha = !mask && layer.LockAlpha ? 1u : 0u,
         };
         Ctx.VSSetShader(_r.FullScreen);
         Ctx.PSSetShader(_r.MergeShader);
@@ -431,7 +474,7 @@ public sealed class DocumentGpu : IDisposable
             bool fresh = table[ti] < 0;
             int slot = slots[i] = EnsureSlot(table, ti);
             var rtv = SlotRtv(slot);
-            if (fresh) Ctx.ClearRenderTargetView(rtv, new Color4(0, 0, 0, 0));
+            if (fresh) Ctx.ClearRenderTargetView(rtv, mask ? new Color4(1, 1, 1, 1) : new Color4(0, 0, 0, 0)); // the default: white mask, transparent pixels
             Ctx.CopySubresourceRegion(_scratch, 0, 0, 0, 0, Page(slot).Tex, (uint)(slot % PageSlots));
             cb.MaskSlice = (uint)ti;
             Ctx.UpdateSubresource(in cb, _r.MergeConstants);
@@ -464,7 +507,7 @@ public sealed class DocumentGpu : IDisposable
             }
             finally { Ctx.Unmap(_staging!, sub); }
         }
-        return (layer, result);
+        return (layer, mask, result);
     }
 
     private void EnsureStaging(Format format, int slices)
@@ -519,7 +562,7 @@ public sealed class DocumentGpu : IDisposable
         foreach (var v in _compositeSliceSrv) v?.Dispose();
         foreach (var p in _pages) { foreach (var v in p.Rtv) v?.Dispose(); p.Srv.Dispose(); p.Tex.Dispose(); }
         _staging?.Dispose();
-        _indirectSrv?.Dispose(); _indirect?.Dispose(); _layerInfoSrv?.Dispose(); _layerInfo?.Dispose(); _tileListSrv?.Dispose(); _tileList?.Dispose();
+        _indirectSrv?.Dispose(); _indirect?.Dispose(); _opsSrv?.Dispose(); _ops?.Dispose(); _tileListSrv?.Dispose(); _tileList?.Dispose();
         _maskUav.Dispose(); _maskSrv.Dispose(); _mask.Dispose();
         _compositeUav.Dispose(); _compositeSrv.Dispose(); _composite.Dispose();
         _scratchSrv.Dispose(); _scratch.Dispose();

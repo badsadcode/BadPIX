@@ -59,26 +59,37 @@ public sealed class TileData
         for (int i = 3; i < px.Length; i += 4) if (px[i] != 0) return false;
         return true;
     }
+
+    /// <summary>True when every pixel is opaque white (a mask tile that reveals everything: missing = white).</summary>
+    public bool IsOpaqueWhite()
+    {
+        foreach (uint v in System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(_pixels.AsSpan()))
+            if (v != 0xFFFFFFFF) return false;
+        return true;
+    }
 }
 
 /// <summary>
-/// The tiles of one layer: a sparse map from <see cref="TileKey"/> to <see cref="TileData"/>. The map is mutable (it is
-/// the layer's current state); the tiles in it are not.
+/// The tiles of one layer (or mask): a sparse map from <see cref="TileKey"/> to <see cref="TileData"/>. The map is
+/// mutable (it is the layer's current state); the tiles in it are not. A missing tile means the default: transparent
+/// for pixels, white ("show everything") for masks.
 /// </summary>
-public sealed class TileSet
+public sealed class TileSet(bool whiteByDefault = false)
 {
     private readonly Dictionary<TileKey, TileData> _tiles = [];
 
+    /// <summary>Missing tiles are opaque white (masks) instead of transparent (pixels).</summary>
+    public bool WhiteByDefault { get; } = whiteByDefault;
     public int Count => _tiles.Count;
     public IEnumerable<KeyValuePair<TileKey, TileData>> Tiles => _tiles;
 
-    /// <summary>The tile at <paramref name="key"/>, or null when it is fully transparent (not stored).</summary>
+    /// <summary>The tile at <paramref name="key"/>, or null when it holds the default (not stored).</summary>
     public TileData? Get(TileKey key) => _tiles.GetValueOrDefault(key);
 
-    /// <summary>Stores a tile; null (or a fully transparent tile) removes it.</summary>
+    /// <summary>Stores a tile; null (or a tile that equals the default) removes it.</summary>
     public void Set(TileKey key, TileData? data)
     {
-        if (data == null || data.IsFullyTransparent()) _tiles.Remove(key);
+        if (data == null || (WhiteByDefault ? data.IsOpaqueWhite() : data.IsFullyTransparent())) _tiles.Remove(key);
         else _tiles[key] = data;
     }
 }

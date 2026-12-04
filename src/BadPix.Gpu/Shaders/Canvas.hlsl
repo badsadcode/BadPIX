@@ -143,19 +143,29 @@ float4 PSMerge(VSOut i) : SV_Target
     return Merge(dst, sa, MergeMode, MergeColor.rgb, MergeLockAlpha != 0);
 }
 
-// ---------------------------------------------------------------- composite: all layers of a tile -> composite tile
+// ---------------------------------------------------------------- composite: the layer tree of a tile -> composite tile
 //
-// Layer tiles live in "pages" (texture arrays of PAGE slots). Each layer has an indirection table (tile index ->
-// slot + 1, 0 = empty) inside one buffer. One thread per pixel walks the layers bottom to top.
+// Layer and mask tiles live in "pages" (texture arrays of PAGE slots). Every layer/mask has an indirection table
+// (tile index -> slot + 1, 0 = empty) inside one buffer. The CPU flattens the visible layer tree into a list of ops
+// (layer / begin group / end group); one thread per pixel runs the list with a small stack for groups.
+// Mirror of BadPix.Core/ReferenceCompositor.cs.
 
 #define PAGE 512
+#define OP_LAYER 0
+#define OP_BEGIN 1
+#define OP_END 2
+#define NO_TABLE 0xFFFFFFFF
+#define MAX_DEPTH 8
 
-struct LayerInfo
+struct Op
 {
-    uint  IndOffset;   // where this layer's indirection table starts
+    uint  Kind;
+    uint  Ind;       // pixel table (layers)
+    uint  MaskInd;   // mask table, or NO_TABLE
     float Opacity;
     uint  Blend;
-    uint  Flags;       // 1 = visible, 2 = alpha locked
+    uint  Flags;     // 1 = alpha locked, 2 = pass-through group, 4 = live stroke on pixels, 8 = live stroke on mask
+    uint2 Pad;
 };
 
 cbuffer CompositeConstants : register(b0)
@@ -163,18 +173,17 @@ cbuffer CompositeConstants : register(b0)
     uint   CTilesX;
     int    CDocW;
     int    CDocH;
-    uint   CLayerCount;
-    uint   CStrokeLayer;   // index of the layer being painted, or 0xFFFFFFFF
-    uint   CStrokeMode;
+    uint   COpCount;
+    uint   CStrokeMode;     // 0 paint, 1 erase
     float  CStrokeOpacity;
-    uint   CPad;
+    uint2  CPad;
     float4 CStrokeColor;
 };
 
-StructuredBuffer<uint>      TileList   : register(t0);
-StructuredBuffer<uint>      Indirect   : register(t1);
-StructuredBuffer<LayerInfo> LayerInfos : register(t2);
-Texture2DArray<float>       CMask      : register(t3);
+StructuredBuffer<uint> TileList : register(t0);
+StructuredBuffer<uint> Indirect : register(t1);
+StructuredBuffer<Op>   Ops      : register(t2);
+Texture2DArray<float>  CMask    : register(t3);
 Texture2DArray<float4> Page0 : register(t4);
 Texture2DArray<float4> Page1 : register(t5);
 Texture2DArray<float4> Page2 : register(t6);
@@ -202,6 +211,25 @@ float4 LoadSlot(uint slot, int2 p)
     return 0;
 }
 
+// Pass-through groups: fade from the plain backdrop to the backdrop-with-children by t (BlendMath.LerpPremul).
+float4 LerpPremul(float4 a, float4 b, float t)
+{
+    float pa = a.a + (b.a - a.a) * t;
+    if (pa <= 0) return 0;
+    float3 rgb = (a.rgb * a.a + (b.rgb * b.a - a.rgb * a.a) * t) / pa;
+    return float4(rgb, pa);
+}
+
+float MaskValue(Op op, uint tile, int2 local)
+{
+    if (op.MaskInd == NO_TABLE) return 1;
+    uint slot = Indirect[op.MaskInd + tile];
+    float v = slot != 0 ? LoadSlot(slot - 1, local).r : 1;
+    if ((op.Flags & 8) != 0)   // the live stroke paints into this mask (always "paint", in grey)
+        v = Merge(float4(v, v, v, 1), CMask.Load(int4(local, tile, 0)) * CStrokeOpacity, 0, CStrokeColor.rgb, false).r;
+    return v;
+}
+
 [numthreads(8, 8, 1)]
 void CSComposite(uint3 id : SV_DispatchThreadID)
 {
@@ -211,16 +239,32 @@ void CSComposite(uint3 id : SV_DispatchThreadID)
     float4 acc = 0;
     if (p.x < CDocW && p.y < CDocH)
     {
-        for (uint i = 0; i < CLayerCount; i++)
+        float4 stack[MAX_DEPTH];
+        uint sp = 0;
+        for (uint i = 0; i < COpCount; i++)
         {
-            LayerInfo L = LayerInfos[i];
-            if ((L.Flags & 1) == 0) continue;
-            uint slot = Indirect[L.IndOffset + tile];
-            float4 c = slot != 0 ? LoadSlot(slot - 1, local) : float4(0, 0, 0, 0);
-            if (i == CStrokeLayer)
-                c = Merge(c, CMask.Load(int4(local, tile, 0)) * CStrokeOpacity, CStrokeMode, CStrokeColor.rgb, (L.Flags & 2) != 0);
-            if (c.a <= 0) continue;
-            acc = Over(acc, c, L.Blend, L.Opacity);
+            Op op = Ops[i];
+            if (op.Kind == OP_LAYER)
+            {
+                uint slot = Indirect[op.Ind + tile];
+                float4 c = slot != 0 ? LoadSlot(slot - 1, local) : float4(0, 0, 0, 0);
+                if ((op.Flags & 4) != 0)
+                    c = Merge(c, CMask.Load(int4(local, tile, 0)) * CStrokeOpacity, CStrokeMode, CStrokeColor.rgb, (op.Flags & 1) != 0);
+                if (c.a > 0) acc = Over(acc, c, op.Blend, op.Opacity * MaskValue(op, tile, local));
+            }
+            else if (op.Kind == OP_BEGIN)
+            {
+                stack[min(sp, MAX_DEPTH - 1)] = acc;
+                sp++;
+                if ((op.Flags & 2) == 0) acc = 0;   // isolated group: children start from transparent
+            }
+            else
+            {
+                sp--;
+                float4 backdrop = stack[min(sp, MAX_DEPTH - 1)];
+                float t = op.Opacity * MaskValue(op, tile, local);
+                acc = (op.Flags & 2) != 0 ? LerpPremul(backdrop, acc, t) : Over(backdrop, acc, op.Blend, t);
+            }
         }
     }
     CompositeOut[uint3(local, tile)] = acc;

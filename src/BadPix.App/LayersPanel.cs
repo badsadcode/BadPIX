@@ -10,8 +10,9 @@ using BadPix.Core;
 namespace BadPix.App;
 
 /// <summary>
-/// The Layers panel: blend mode, opacity and locks of the active layer on top; the stack (top layer first) with
-/// visibility, thumbnail and name; buttons for new, duplicate, merge down, move and delete underneath.
+/// The Layers panel: blend mode, opacity and locks of the active layer on top; the tree (top first, groups indented and
+/// foldable) with visibility, thumbnails (pixels and mask) and name; buttons underneath. Click a layer's picture to paint
+/// its pixels, its mask thumbnail to paint the mask (Shift+click the mask to switch it off and on).
 /// Every change goes through <see cref="CanvasController.Apply"/>, so it is undoable and reaches the GPU.
 /// </summary>
 public sealed class LayersPanel : StackPanel
@@ -29,7 +30,6 @@ public sealed class LayersPanel : StackPanel
 
     public LayersPanel()
     {
-        foreach (var m in BlendMath.All) _blend.Items.Add(new ComboBoxItem { Content = BlendMath.DisplayName(m), Tag = m });
         _lockAlpha.Content = new TextBlock { Text = "α", FontWeight = FontWeights.Bold, FontSize = 14 };
 
         var row1 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
@@ -51,11 +51,13 @@ public sealed class LayersPanel : StackPanel
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         buttons.Children.Add(Button("", "New layer (Ctrl+Shift+N)", () => Run(d => LayerOps.Add(d))));
+        buttons.Children.Add(Button("", "New group (Ctrl+G puts the active layer in a group)", () => Run(LayerOps.AddGroup)));
+        buttons.Children.Add(Button("", "Add a mask (white shows, black hides)", () => Run(LayerOps.AddMask)));
         buttons.Children.Add(Button("", "Duplicate layer (Ctrl+J)", () => Run(LayerOps.Duplicate)));
         buttons.Children.Add(Button("", "Merge down (Ctrl+E)", MergeDown));
         buttons.Children.Add(Button("", "Move layer up (Ctrl+])", () => Run(d => LayerOps.Move(d, +1))));
         buttons.Children.Add(Button("", "Move layer down (Ctrl+[)", () => Run(d => LayerOps.Move(d, -1))));
-        buttons.Children.Add(Button("", "Delete layer", () => Run(LayerOps.Delete)));
+        buttons.Children.Add(Button("", "Delete layer or group", () => Run(LayerOps.Delete)));
         Children.Add(buttons);
 
         _blend.SelectionChanged += (_, _) =>
@@ -82,10 +84,13 @@ public sealed class LayersPanel : StackPanel
         Refresh();
     }
 
-    /// <summary>Called after edits: refresh the active layer's thumbnail (cheap: samples a few hundred pixels).</summary>
+    /// <summary>Called after edits: refresh the active layer's thumbnails (cheap: samples a few hundred pixels).</summary>
     public void RefreshActiveThumbnail()
     {
-        if (_canvas is { } c && _thumbs.TryGetValue(c.Document.ActiveLayer, out var img)) img.Source = Thumbnail(c.Document, c.Document.ActiveLayer);
+        if (_canvas is not { } c) return;
+        var l = c.Document.ActiveLayer;
+        if (_thumbs.TryGetValue(l, out var img)) img.Source = Thumbnail(c.Document, l.Tiles, false);
+        if (l.Mask != null && _maskThumbs.TryGetValue(l, out var m)) m.Source = Thumbnail(c.Document, l.Mask.Tiles, true);
     }
 
     private void Run(Func<Document, HistoryStep?> op)
@@ -97,10 +102,7 @@ public sealed class LayersPanel : StackPanel
     private void MergeDown()
     {
         if (_canvas == null) return;
-        var d = _canvas.Document;
-        int i = d.IndexOf(d.ActiveLayer);
-        if (i == 0) { Notice?.Invoke("There's no layer below to merge into."); return; }
-        if (!d.ActiveLayer.Visible || !d.Layers[i - 1].Visible) { Notice?.Invoke("Merge down needs both layers visible."); return; }
+        if (!LayerOps.CanMergeDown(_canvas.Document, out var why)) { Notice?.Invoke(why); return; }
         Run(LayerOps.MergeDown);
     }
 
@@ -118,31 +120,54 @@ public sealed class LayersPanel : StackPanel
         var doc = _canvas.Document;
         var active = doc.ActiveLayer;
         _syncing = true;
-        _blend.SelectedIndex = Array.IndexOf(BlendMath.All, active.Blend);
+        var modes = active.IsGroup ? BlendMath.ForGroups : BlendMath.All;
+        if (_blend.Items.Count != modes.Length)
+        {
+            _blend.Items.Clear();
+            foreach (var m in modes) _blend.Items.Add(new ComboBoxItem { Content = BlendMath.DisplayName(m), Tag = m });
+        }
+        _blend.SelectedIndex = Array.IndexOf(modes, active.Blend);
         if (Math.Abs(_opacity.Value - active.Opacity * 100) > 0.01) _opacity.Value = active.Opacity * 100;
         _opacityText.Text = $"{active.Opacity * 100:0} %";
         _lockAlpha.IsChecked = active.LockAlpha;
+        _lockAlpha.IsEnabled = !active.IsGroup;
         _lockPixels.IsChecked = active.LockPixels;
         _syncing = false;
 
         _rows.Children.Clear();
         _thumbs.Clear();
-        for (int i = doc.Layers.Count - 1; i >= 0; i--) _rows.Children.Add(Row(doc, doc.Layers[i], doc.Layers[i] == active));
+        _maskThumbs.Clear();
+        AddRows(doc, doc.Layers, 0, active);
     }
 
-    private FrameworkElement Row(Document doc, Layer layer, bool active)
+    private readonly Dictionary<Layer, Image> _maskThumbs = [];
+
+    private void AddRows(Document doc, IReadOnlyList<Layer> list, int depth, Layer active)
     {
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            var l = list[i];
+            _rows.Children.Add(Row(doc, l, l == active, depth));
+            if (l.IsGroup && !l.Collapsed) AddRows(doc, l.Children, depth + 1, active);
+        }
+    }
+
+    private FrameworkElement Row(Document doc, Layer layer, bool active, int depth)
+    {
+        bool editingMask = active && doc.EditMask;
+        bool shown = doc.IsEffectivelyVisible(layer);
         var grid = new Grid { Height = 40, Background = active ? Brush("AccentDim") : Brushes.Transparent, Cursor = Cursors.Hand };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ThumbW + 10) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(depth * 14) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var eye = new Button
         {
-            Content = new TextBlock { Text = layer.Visible ? "" : "", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 14,
+            Content = new TextBlock { Text = layer.Visible ? "\uE7B3" : "\uED1A", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 14,
                 Foreground = layer.Visible ? Brush("Text") : Brush("TextFaint") },
-            ToolTip = layer.Visible ? "Hide layer" : "Show layer", Padding = new Thickness(0), Focusable = false, Background = Brushes.Transparent,
+            ToolTip = layer.Visible ? "Hide" : "Show", Padding = new Thickness(0), Focusable = false, Background = Brushes.Transparent,
         };
         eye.Click += (_, e) =>
         {
@@ -151,33 +176,77 @@ public sealed class LayersPanel : StackPanel
         };
         grid.Children.Add(eye);
 
-        var thumb = new Image { Width = ThumbW, Height = ThumbH, Source = Thumbnail(doc, layer), Stretch = Stretch.Uniform };
-        RenderOptions.SetBitmapScalingMode(thumb, BitmapScalingMode.NearestNeighbor);
-        _thumbs[layer] = thumb;
-        var thumbBorder = new Border { Child = thumb, BorderBrush = Brush("BorderBrush"), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
-        Grid.SetColumn(thumbBorder, 1);
-        grid.Children.Add(thumbBorder);
+        var pictures = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        if (layer.IsGroup)
+        {
+            var fold = new Button
+            {
+                Content = new TextBlock { Text = layer.Collapsed ? "\uE76C" : "\uE70D", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 10 },
+                Width = 20, Padding = new Thickness(0), Focusable = false, Background = Brushes.Transparent, ToolTip = layer.Collapsed ? "Unfold" : "Fold",
+            };
+            fold.Click += (_, e) => { e.Handled = true; layer.Collapsed = !layer.Collapsed; Refresh(); };
+            pictures.Children.Add(fold);
+            pictures.Children.Add(new Border
+            {
+                Width = ThumbW - 20, Height = ThumbH, Margin = new Thickness(0, 0, 0, 0),
+                Child = new TextBlock { Text = "\uE8B7", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 18,
+                    Foreground = Brush("TextDim"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            });
+        }
+        else
+        {
+            var thumb = new Image { Width = ThumbW, Height = ThumbH, Source = Thumbnail(doc, layer.Tiles, false), Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapScalingMode(thumb, BitmapScalingMode.NearestNeighbor);
+            _thumbs[layer] = thumb;
+            var pix = new Border { Child = thumb, BorderThickness = new Thickness(2), BorderBrush = active && !editingMask ? Brush("Accent") : Brush("BorderBrush"),
+                ToolTip = "Paint the layer's pixels" };
+            pix.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 1) { _canvas?.SelectLayer(layer, mask: false); e.Handled = true; } };
+            pictures.Children.Add(pix);
+        }
+        if (layer.Mask != null)
+        {
+            var mthumb = new Image { Width = ThumbH, Height = ThumbH, Source = Thumbnail(doc, layer.Mask.Tiles, true), Stretch = Stretch.Uniform,
+                Opacity = layer.MaskEnabled ? 1 : 0.35 };
+            RenderOptions.SetBitmapScalingMode(mthumb, BitmapScalingMode.NearestNeighbor);
+            _maskThumbs[layer] = mthumb;
+            var mb = new Border
+            {
+                Child = mthumb, BorderThickness = new Thickness(2), Margin = new Thickness(4, 0, 0, 0),
+                BorderBrush = editingMask ? Brush("Accent") : Brush("BorderBrush"),
+                ToolTip = layer.MaskEnabled ? "Paint the mask (white shows, black hides). Shift+click: switch it off" : "Mask switched off. Shift+click: switch it on",
+            };
+            mb.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+                    _canvas?.Apply(LayerOps.SetProperties(doc, layer, layer.MaskEnabled ? "Disable mask" : "Enable mask", l => l.MaskEnabled = !l.MaskEnabled));
+                else _canvas?.SelectLayer(layer, mask: true);
+            };
+            pictures.Children.Add(mb);
+        }
+        Grid.SetColumn(pictures, 2);
+        grid.Children.Add(pictures);
 
         var name = new TextBlock
         {
             Text = layer.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = layer.Visible ? Brush("Text") : Brush("TextFaint"), FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
-            ToolTip = layer.Blend != BlendMode.Normal || layer.Opacity < 1 ? $"{BlendMath.DisplayName(layer.Blend)} · {layer.Opacity * 100:0} %" : null,
+            Foreground = shown ? Brush("Text") : Brush("TextFaint"), FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
+            ToolTip = layer.Blend is not (BlendMode.Normal or BlendMode.PassThrough) || layer.Opacity < 1 ? $"{BlendMath.DisplayName(layer.Blend)} · {layer.Opacity * 100:0} %" : null,
         };
-        Grid.SetColumn(name, 2);
+        Grid.SetColumn(name, 3);
         grid.Children.Add(name);
 
         var badges = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         if (layer.LockAlpha) badges.Children.Add(new TextBlock { Text = "α", FontWeight = FontWeights.Bold, Foreground = Brush("TextDim"), Margin = new Thickness(4, 0, 0, 0), ToolTip = "Transparency locked" });
-        if (layer.LockPixels) badges.Children.Add(new TextBlock { Text = "", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), Foreground = Brush("TextDim"), Margin = new Thickness(4, 0, 0, 0), ToolTip = "Pixels locked" });
-        if (layer.Blend != BlendMode.Normal) badges.Children.Add(new TextBlock { Text = "fx", Foreground = Brush("TextDim"), Margin = new Thickness(4, 0, 0, 0), ToolTip = BlendMath.DisplayName(layer.Blend) });
-        Grid.SetColumn(badges, 3);
+        if (layer.LockPixels) badges.Children.Add(new TextBlock { Text = "\uE72E", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), Foreground = Brush("TextDim"), Margin = new Thickness(4, 0, 0, 0), ToolTip = "Locked" });
+        if (layer.Blend is not (BlendMode.Normal or BlendMode.PassThrough)) badges.Children.Add(new TextBlock { Text = "fx", Foreground = Brush("TextDim"), Margin = new Thickness(4, 0, 0, 0), ToolTip = BlendMath.DisplayName(layer.Blend) });
+        Grid.SetColumn(badges, 4);
         grid.Children.Add(badges);
 
         grid.MouseLeftButtonDown += (_, e) =>
         {
             if (e.ClickCount == 2) { BeginRename(grid, name, doc, layer); e.Handled = true; return; }
-            _canvas?.SelectLayer(layer);
+            _canvas?.SelectLayer(layer, mask: active && doc.EditMask);
         };
         grid.ToolTip = "Double-click to rename";
         return new Border { Child = grid, BorderBrush = Brush("BorderBrush"), BorderThickness = new Thickness(0, 0, 0, 1) };
@@ -211,16 +280,22 @@ public sealed class LayersPanel : StackPanel
         box.LostKeyboardFocus += (_, _) => Finish(true);
     }
 
-    /// <summary>A tiny picture of one layer over a checkerboard, sampled from its tiles (nearest pixel).</summary>
-    private static BitmapSource Thumbnail(Document doc, Layer layer)
+    /// <summary>A tiny picture of a layer (over a checkerboard) or of a mask (grey), sampled from its tiles (nearest pixel).</summary>
+    private static BitmapSource Thumbnail(Document doc, TileSet tiles, bool mask)
     {
-        double scale = Math.Max(doc.Width / (double)ThumbW, doc.Height / (double)ThumbH);
+        int tw = mask ? ThumbH : ThumbW;
+        double scale = Math.Max(doc.Width / (double)tw, doc.Height / (double)ThumbH);
         int w = Math.Max(1, (int)(doc.Width / scale)), h = Math.Max(1, (int)(doc.Height / scale));
         var px = new byte[w * h * 4];
         for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
         {
-            var (b, g, r, a) = Document.PixelOf(layer, Math.Min(doc.Width - 1, (int)((x + 0.5) * scale)), Math.Min(doc.Height - 1, (int)((y + 0.5) * scale)));
+            int sx = Math.Min(doc.Width - 1, (int)((x + 0.5) * scale)), sy = Math.Min(doc.Height - 1, (int)((y + 0.5) * scale));
+            var t = tiles.Get(new TileKey(sx / Tile.Size, sy / Tile.Size));
+            int ti = (sy % Tile.Size) * Tile.Stride + (sx % Tile.Size) * 4;
+            byte b, g, r, a;
+            if (t != null) { var p = t.Pixels; (b, g, r, a) = (p[ti], p[ti + 1], p[ti + 2], p[ti + 3]); }
+            else (b, g, r, a) = tiles.WhiteByDefault ? ((byte)255, (byte)255, (byte)255, (byte)255) : ((byte)0, (byte)0, (byte)0, (byte)0);
             int bg = ((x / 4 + y / 4) & 1) == 0 ? 235 : 200;
             int i = (y * w + x) * 4;
             px[i] = (byte)((b * a + bg * (255 - a)) / 255);
@@ -244,7 +319,7 @@ public sealed class LayersPanel : StackPanel
         var b = new Button
         {
             Content = new TextBlock { Text = icon, FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 13 },
-            ToolTip = tip, Width = 34, Height = 28, Margin = new Thickness(0, 0, 4, 0), Focusable = false,
+            ToolTip = tip, Width = 30, Height = 28, Margin = new Thickness(0, 0, 3, 0), Focusable = false,
         };
         b.Click += (_, _) => click();
         return b;

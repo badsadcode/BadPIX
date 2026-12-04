@@ -42,7 +42,7 @@ public class GpuBrushTests
         using var g = new DocumentGpu(renderer, doc);
         g.BeginStroke(brush, doc.ActiveLayer);
         g.AddDabs(dabs);
-        var (layer, tiles) = g.CommitStroke();
+        var (layer, _, tiles) = g.CommitStroke();
         foreach (var (k, px) in tiles) layer!.Tiles.Set(k, TileData.Wrap(px));
         return doc;
     }

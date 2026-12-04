@@ -1,22 +1,45 @@
 namespace BadPix.Core;
 
+using Rgba = (float R, float G, float B, float A);
+
 /// <summary>
-/// CPU reference of the layer compositor: plain and slow on purpose. The app composites on the GPU; tests check the GPU
-/// against this, and it serves the cheap one-pixel jobs (the eyedropper) and merging layers.
+/// CPU reference of the layer compositor: plain and slow on purpose. The app composites on the GPU (Shaders/Canvas.hlsl,
+/// CSComposite); tests check the GPU against this. It also serves the cheap one-pixel jobs (the eyedropper) and merges.
+///
+/// The rules, at every level of the tree, bottom to top, skipping hidden things:
+/// * raster layer: its pixel (alpha × mask) blended over the backdrop with its blend mode and opacity;
+/// * group: its children composited onto a transparent backdrop (isolated), then that result blended over the backdrop
+///   with the group's blend mode, opacity and mask;
+/// * pass-through group: its children composited straight onto the backdrop, then faded back towards the original
+///   backdrop by (1 − opacity × mask).
 /// </summary>
 public static class ReferenceCompositor
 {
     public static (byte B, byte G, byte R, byte A) Pixel(Document doc, int x, int y)
     {
-        var acc = (R: 0f, G: 0f, B: 0f, A: 0f);
-        foreach (var l in doc.Layers)
+        var acc = List(doc.Layers, (0, 0, 0, 0), x, y);
+        return (BrushMath.ToByte(acc.B), BrushMath.ToByte(acc.G), BrushMath.ToByte(acc.R), BrushMath.ToByte(acc.A));
+    }
+
+    private static Rgba List(IReadOnlyList<Layer> layers, Rgba acc, int x, int y)
+    {
+        foreach (var l in layers)
         {
             if (!l.Visible) continue;
-            var (b, g, r, a) = Document.PixelOf(l, x, y);
-            if (a == 0) continue;
-            acc = BlendMath.Over(acc, (r / 255f, g / 255f, b / 255f, a / 255f), l.Blend, l.Opacity);
+            float m = l.HasActiveMask ? l.Mask!.ValueAt(x, y) / 255f : 1f;
+            if (l.IsGroup)
+            {
+                if (l.Blend == BlendMode.PassThrough) acc = BlendMath.LerpPremul(acc, List(l.Children, acc, x, y), l.Opacity * m);
+                else acc = BlendMath.Over(acc, List(l.Children, (0, 0, 0, 0), x, y), l.Blend, l.Opacity * m);
+            }
+            else
+            {
+                var (b, g, r, a) = Document.PixelOf(l, x, y);
+                if (a == 0) continue;
+                acc = BlendMath.Over(acc, (r / 255f, g / 255f, b / 255f, a / 255f), l.Blend, l.Opacity * m);
+            }
         }
-        return (BrushMath.ToByte(acc.B), BrushMath.ToByte(acc.G), BrushMath.ToByte(acc.R), BrushMath.ToByte(acc.A));
+        return acc;
     }
 
     public static byte[] Composite(Document doc)
@@ -33,8 +56,8 @@ public static class ReferenceCompositor
     }
 
     /// <summary>
-    /// The pixels of <paramref name="upper"/> composited onto <paramref name="lower"/> (merge down). The lower layer's own
-    /// opacity and blend mode are not applied: they stay on the merged layer.
+    /// The pixels of <paramref name="upper"/> (alpha × its mask, if enabled) composited onto <paramref name="lower"/>
+    /// (merge down). The lower layer's own opacity, blend mode and mask are not applied: they stay on the merged layer.
     /// </summary>
     public static Dictionary<TileKey, TileData?> MergeTiles(Layer lower, Layer upper)
     {
@@ -42,16 +65,34 @@ public static class ReferenceCompositor
         foreach (var (key, up) in upper.Tiles.Tiles)
         {
             var low = lower.Tiles.Get(key);
+            var mask = upper.HasActiveMask ? upper.Mask!.Tiles.Get(key) : null;
             var px = new byte[Tile.ByteCount];
             low?.Pixels.CopyTo(px);
             var u = up.Pixels;
             for (int i = 0; i < px.Length; i += 4)
             {
                 if (u[i + 3] == 0) continue;
+                float m = mask != null ? mask.Pixels[i + 2] / 255f : 1f;
                 var o = BlendMath.Over((px[i + 2] / 255f, px[i + 1] / 255f, px[i] / 255f, px[i + 3] / 255f),
-                    (u[i + 2] / 255f, u[i + 1] / 255f, u[i] / 255f, u[i + 3] / 255f), upper.Blend, upper.Opacity);
+                    (u[i + 2] / 255f, u[i + 1] / 255f, u[i] / 255f, u[i + 3] / 255f), upper.Blend, upper.Opacity * m);
                 px[i] = BrushMath.ToByte(o.B); px[i + 1] = BrushMath.ToByte(o.G); px[i + 2] = BrushMath.ToByte(o.R); px[i + 3] = BrushMath.ToByte(o.A);
             }
+            result[key] = TileData.Wrap(px);
+        }
+        return result;
+    }
+
+    /// <summary>A raster layer's tiles with its mask burnt into the alpha ("apply mask").</summary>
+    public static Dictionary<TileKey, TileData?> ApplyMask(Layer layer)
+    {
+        var result = new Dictionary<TileKey, TileData?>();
+        if (layer.Mask == null) return result;
+        foreach (var (key, mask) in layer.Mask.Tiles.Tiles)
+        {
+            if (layer.Tiles.Get(key) is not { } tile) continue; // nothing to hide there
+            var px = tile.Pixels.ToArray();
+            var m = mask.Pixels;
+            for (int i = 0; i < px.Length; i += 4) px[i + 3] = (byte)((px[i + 3] * m[i + 2] + 127) / 255);
             result[key] = TileData.Wrap(px);
         }
         return result;
