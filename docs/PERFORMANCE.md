@@ -15,5 +15,15 @@ Input: mouse driven by an automation tool (the pen was not measured yet).
 | Stroke commit: merge + mipmaps + read back touched tiles | 2.7–3.8 ms for strokes across ~10–20 tiles |
 | GPU brush vs CPU reference | identical within 1 level (8-bit) on RTX 3080 and WARP (automated tests) |
 
-**Not measured yet:** pen sample rate and pen → screen time with a real pen; large brushes (500+ px) on 8K canvases;
+### First real pen (same machine)
+
+Tablet: unbranded Waltop-made graphics tablet (USB VID 172F, PID 0502), battery-less pen, Windows' built-in HID pen
+driver, Windows Ink. Read from the Pen diagnostics panel while Tom drew.
+
+| What | Result |
+|---|---|
+| Reports | pressure (reached 1.000), tilt X/Y, hover; no barrel rotation |
+| Pen sample → `Present()` (only frames that changed the picture) | 15.0–17.5 ms average, 16–33 ms worst over one second |
+
+**Not measured yet:** pen samples per second; large brushes (500+ px) on 8K canvases;
 integrated GPUs; WARP-only machines.

@@ -240,6 +240,9 @@ public sealed class CanvasHost : HwndHost
                 OnMouse(msg, lParam);
                 handled = true;
                 return 0;
+            case Native.WM_CAPTURECHANGED:
+                if (lParam != _hwnd) OnCaptureLost();
+                break;
             case Native.WM_MOUSELEAVE:
                 _mouseTracked = false;
                 if (!_penInContact) Input?.PointerLeave();
@@ -371,8 +374,23 @@ public sealed class CanvasHost : HwndHost
 
     private void OnMouse(int msg, nint lParam)
     {
-        if (_penInContact) return;                                   // a pen stroke owns the canvas
-        if (PenBackend == InputBackend.WinTab && _winTabProximity) return; // the "mouse" is the WinTab pen moving the cursor
+        // A button release ALWAYS lets go of the mouse capture, whatever else is going on. Before, a release that arrived
+        // while the pen was busy was ignored, the canvas kept the capture, and every later mouse click (menus included)
+        // went to the canvas: only the pen could reach the menus.
+        bool isUp = msg is Native.WM_LBUTTONUP or Native.WM_RBUTTONUP or Native.WM_MBUTTONUP;
+        // Not real mouse input: Windows fakes mouse messages from pen/touch (the pen already arrived as WM_POINTER or
+        // WinTab), or a pen stroke owns the canvas, or the WinTab pen is moving the system cursor.
+        bool notMouse = Native.IsFromPenOrTouch() || _penInContact || (PenBackend == InputBackend.WinTab && _winTabProximity);
+        if (isUp)
+        {
+            // A release always ends a mouse drag we started; a stray release just frees the mouse.
+            if (!_mouseCaptured)
+            {
+                if (Native.GetCapture() == _hwnd) Native.ReleaseCapture();
+                return;
+            }
+        }
+        else if (notMouse) return;
         if (!_mouseTracked)
         {
             var tme = new Native.TRACKMOUSEEVENT { cbSize = (uint)Marshal.SizeOf<Native.TRACKMOUSEEVENT>(), dwFlags = Native.TME_LEAVE, hwndTrack = _hwnd };
@@ -394,7 +412,15 @@ public sealed class CanvasHost : HwndHost
     }
 
     private void Capture() { Native.SetCapture(_hwnd); _mouseCaptured = true; }
-    private void Release() { _mouseCaptured = false; Native.ReleaseCapture(); }
+    private void Release() { _mouseCaptured = false; if (Native.GetCapture() == _hwnd) Native.ReleaseCapture(); }
+
+    /// <summary>Someone else took the mouse capture (Alt+Tab, a dialog, a menu): end the mouse drag cleanly.</summary>
+    private void OnCaptureLost()
+    {
+        if (!_mouseCaptured) return;
+        _mouseCaptured = false;
+        Input?.Cancel();
+    }
 }
 
 public enum CanvasCursor { Arrow, None, Cross, Move, Hand }

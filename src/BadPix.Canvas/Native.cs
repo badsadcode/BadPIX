@@ -10,7 +10,7 @@ internal static partial class Native
     public const int WM_MBUTTONDOWN = 0x0207, WM_MBUTTONUP = 0x0208, WM_MOUSEWHEEL = 0x020A, WM_MOUSEHWHEEL = 0x020E, WM_MOUSELEAVE = 0x02A3;
     public const int WM_POINTERUPDATE = 0x0245, WM_POINTERDOWN = 0x0246, WM_POINTERUP = 0x0247, WM_POINTERENTER = 0x0249,
         WM_POINTERLEAVE = 0x024A, WM_POINTERCAPTURECHANGED = 0x024C;
-    public const int MA_NOACTIVATE = 3;
+    public const int MA_NOACTIVATE = 3, WM_CAPTURECHANGED = 0x0215;
     public const int WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000, WS_CLIPCHILDREN = 0x02000000, WS_CLIPSIBLINGS = 0x04000000;
     public const int MK_SHIFT = 0x4, MK_CONTROL = 0x8;
     public const uint TME_LEAVE = 0x2;
@@ -93,6 +93,18 @@ internal static partial class Native
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool ReleaseCapture();
+
+    [LibraryImport("user32.dll")]
+    public static partial nint GetCapture();
+
+    [LibraryImport("user32.dll")]
+    public static partial nint GetMessageExtraInfo();
+
+    /// <summary>
+    /// True when the mouse message being handled was synthesised by Windows from pen or touch input
+    /// (the documented MI_WP_SIGNATURE 0xFF515700 in the message's extra info).
+    /// </summary>
+    public static bool IsFromPenOrTouch() => ((long)GetMessageExtraInfo() & 0xFFFFFF00) == 0xFF515700;
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
