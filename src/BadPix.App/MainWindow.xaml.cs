@@ -191,6 +191,7 @@ public partial class MainWindow : Window
         BrushOptions.Visibility = def.Options == ToolOptions.Brush ? Visibility.Visible : Visibility.Collapsed;
         SelectOptions.Visibility = def.Options is ToolOptions.Selection or ToolOptions.Wand ? Visibility.Visible : Visibility.Collapsed;
         WandOptions.Visibility = def.Options == ToolOptions.Wand ? Visibility.Visible : Visibility.Collapsed;
+        MoveOptions.Visibility = def.Options == ToolOptions.Move ? Visibility.Visible : Visibility.Collapsed;
         ToolHint.Text = def.Hint;
         ToolHint.Visibility = def.Options == ToolOptions.Brush ? Visibility.Collapsed : Visibility.Visible;
         _host.Invalidate();
@@ -260,6 +261,8 @@ public partial class MainWindow : Window
         ToleranceSlider.ValueChanged += (_, e) => { _canvas.WandTolerance = (int)e.NewValue; ToleranceText.Text = $"{(int)e.NewValue}"; };
         ContiguousBox.Click += (_, _) => _canvas.WandContiguous = ContiguousBox.IsChecked == true;
         MergedBox.Click += (_, _) => _canvas.WandSampleMerged = MergedBox.IsChecked == true;
+        AutoSelectBox.Click += (_, _) => _canvas.AutoSelectLayer = AutoSelectBox.IsChecked == true;
+        MoveTransformButton.Click += (_, _) => _commands.Run("edit.transform");
     }
 
     // ------------------------------------------------------------------ keyboard
@@ -280,7 +283,8 @@ public partial class MainWindow : Window
         if (key is Key.LeftAlt or Key.RightAlt)
         {
             // Alt picks colours while painting; with a selection tool it means "subtract", so leave the tool alone.
-            if (!e.IsRepeat && _canvas.Tool is CanvasTool.Brush or CanvasTool.Eraser) _canvas.TemporaryTool = CanvasTool.Eyedropper;
+            // During free transform it's a modifier ("from the centre"), not a tool.
+            if (!e.IsRepeat && _canvas.Tool is CanvasTool.Brush or CanvasTool.Eraser && !_canvas.TransformActive) _canvas.TemporaryTool = CanvasTool.Eyedropper;
             e.Handled = true;
             return;
         }

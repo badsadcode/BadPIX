@@ -148,7 +148,8 @@ float4 PSMerge(VSOut i) : SV_Target
 // ---------------------------------------------------------------- composite: the layer tree of a tile -> composite tile
 //
 // Layer and mask tiles live in "pages" (texture arrays of PAGE slots). Every layer/mask has an indirection table
-// (tile index -> slot + 1, 0 = empty) inside one buffer. The CPU flattens the visible layer tree into a list of ops
+// (tile -> slot + 1, 0 = empty) inside one buffer. Tables cover the document's "reach": the canvas plus one canvas
+// size on every side (layers keep pixels moved off the canvas), so a table is 3 x 3 canvases of tiles. The CPU flattens the visible layer tree into a list of ops
 // (layer / begin group / end group / adjustment); one thread per pixel runs the list with a small stack for groups.
 // Mirror of BadPix.Core/ReferenceCompositor.cs.
 
@@ -186,7 +187,7 @@ cbuffer CompositeConstants : register(b0)
     uint   CStrokeMode;     // 0 paint, 1 erase
     float  CStrokeOpacity;
     uint   CUseSel;         // 1 = the live stroke is clipped by the selection
-    uint   CPad;
+    uint   CTilesY;
     float4 CStrokeColor;
 };
 
@@ -239,14 +240,22 @@ float4 LerpPremul(float4 a, float4 b, float t)
     return float4(rgb, pa);
 }
 
-// A layer/mask pixel at document coordinates, across tiles; outside: transparent (pixels) or white (masks).
+// Where a canvas tile's entry is in a (reach-sized) table.
+uint TableOf(uint tile)
+{
+    return (tile / CTilesX + CTilesY) * (3 * CTilesX) + tile % CTilesX + CTilesX;
+}
+
+// A layer/mask pixel at document coordinates, across tiles, also beyond the canvas (within reach); outside the reach:
+// transparent (pixels) or white (masks).
 float4 LoadDoc(uint ind, int2 p, bool white)
 {
     float4 def = white ? float4(1, 1, 1, 1) : float4(0, 0, 0, 0);
-    if (p.x < 0 || p.y < 0 || p.x >= CDocW || p.y >= CDocH) return def;
-    uint t = ((uint)p.y / TILE) * CTilesX + (uint)p.x / TILE;
+    int2 q = p + int2(CTilesX, CTilesY) * TILE;   // shifted so the reach starts at 0
+    if (q.x < 0 || q.y < 0 || q.x >= (int)(3 * CTilesX * TILE) || q.y >= (int)(3 * CTilesY * TILE)) return def;
+    uint t = ((uint)q.y / TILE) * (3 * CTilesX) + (uint)q.x / TILE;
     uint slot = Indirect[ind + t];
-    return slot != 0 ? LoadSlot(slot - 1, p % TILE) : def;
+    return slot != 0 ? LoadSlot(slot - 1, q % TILE) : def;
 }
 
 // Bilinear on premultiplied values at a document point (pixel centres at +0.5): mirror of BadPix.Core Resample.Bilinear.
@@ -272,7 +281,7 @@ float2 SourcePoint(Op op, float2 d)
 float MaskValue(Op op, uint tile, int2 local)
 {
     if (op.MaskInd == NO_TABLE) return 1;
-    uint slot = Indirect[op.MaskInd + tile];
+    uint slot = Indirect[op.MaskInd + TableOf(tile)];
     float v = slot != 0 ? LoadSlot(slot - 1, local).r : 1;
     if ((op.Flags & 8) != 0)   // the live stroke paints into this mask (always "paint", in grey)
         v = Merge(float4(v, v, v, 1), StrokeAlpha(tile, local), 0, CStrokeColor.rgb, false).r;
@@ -357,7 +366,7 @@ void CSComposite(uint3 id : SV_DispatchThreadID)
             }
             else if (op.Kind == OP_LAYER)
             {
-                uint slot = Indirect[op.Ind + tile];
+                uint slot = Indirect[op.Ind + TableOf(tile)];
                 float4 c = slot != 0 ? LoadSlot(slot - 1, local) : float4(0, 0, 0, 0);
                 if ((op.Flags & 4) != 0)
                     c = Merge(c, StrokeAlpha(tile, local), CStrokeMode, CStrokeColor.rgb, (op.Flags & 1) != 0);
@@ -500,7 +509,8 @@ cbuffer LineConstants : register(b0)
 {
     float2 LViewSize;
     uint   LPhase;
-    uint   LPad;
+    uint   LSolid;   // 1 = one solid colour (LColor) instead of black-and-white dashes
+    float4 LColor;
 };
 
 struct LineOut { float4 pos : SV_Position; };
@@ -514,6 +524,7 @@ LineOut VSLine(float2 p : POSITION)
 
 float4 PSLine(LineOut i) : SV_Target
 {
+    if (LSolid != 0) return LColor;
     uint dash = ((uint)(i.pos.x + i.pos.y) / 4 + LPhase) & 1;
     return dash ? float4(0, 0, 0, 1) : float4(1, 1, 1, 1);
 }

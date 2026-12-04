@@ -85,7 +85,11 @@ internal static partial class Native
     [LibraryImport("user32.dll", EntryPoint = "LoadCursorW")]
     public static partial nint LoadCursor(nint instance, nint name);
 
-    public static readonly nint IDC_ARROW = 32512, IDC_CROSS = 32515, IDC_SIZEALL = 32646, IDC_HAND = 32649;
+    public static readonly nint IDC_ARROW = 32512, IDC_CROSS = 32515, IDC_SIZEALL = 32646, IDC_HAND = 32649,
+        IDC_SIZENWSE = 32642, IDC_SIZENESW = 32643, IDC_SIZEWE = 32644, IDC_SIZENS = 32645;
+
+    [LibraryImport("user32.dll")]
+    public static partial nint CreateCursor(nint instance, int xHotSpot, int yHotSpot, int width, int height, byte[] andPlane, byte[] xorPlane);
 
     [LibraryImport("user32.dll")]
     public static partial nint SetCapture(nint hwnd);

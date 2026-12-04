@@ -154,6 +154,12 @@
                     <CheckBox x:Name="ContiguousBox" Content="Connected only" IsChecked="True" VerticalAlignment="Center" Margin="14,0,0,0" Focusable="False"/>
                     <CheckBox x:Name="MergedBox" Content="All layers" VerticalAlignment="Center" Margin="14,0,0,0" Focusable="False"/>
                 </StackPanel>
+                <StackPanel x:Name="MoveOptions" Orientation="Horizontal" Visibility="Collapsed">
+                    <CheckBox x:Name="AutoSelectBox" Content="Pick layer by clicking" IsChecked="True" VerticalAlignment="Center" Margin="14,0,0,0" Focusable="False"
+                              ToolTip="A click on the canvas selects the layer whose picture is there"/>
+                    <Button x:Name="MoveTransformButton" Content="Transform (Ctrl+T)" Padding="10,2" Margin="14,0,0,0" VerticalAlignment="Center" Focusable="False"
+                            ToolTip="Handles to resize, rotate, skew and distort the layer"/>
+                </StackPanel>
                 <TextBlock x:Name="ToolHint" Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="18,0,14,0" Visibility="Collapsed"/>
             </WrapPanel>
         </Border>

@@ -111,24 +111,28 @@ public static class PixelOps
     }
 
     /// <summary>
-    /// A new layer holding an image placed at (x, y), clipped to the canvas, above the active layer. Used by paste
-    /// (in place for BadPIX copies; centred for images from other programs).
+    /// A new layer holding an image placed at (x, y), above the active layer. Used by paste (in place for BadPIX copies;
+    /// centred for images from other programs). What doesn't fit on the canvas is kept beyond its edge (within
+    /// <see cref="Document.Reach"/>), so a screenshot of two monitors arrives whole, ready to be moved or scaled down.
     /// </summary>
     public static HistoryStep PasteAsLayer(Document doc, ClipImage img, string name = "Pasted")
     {
-        var full = new byte[doc.CheckedBufferSize()];
-        for (int y = 0; y < img.Height; y++)
-        {
-            int dy = img.Y + y;
-            if (dy < 0 || dy >= doc.Height) continue;
-            for (int x = 0; x < img.Width; x++)
+        var layer = new Layer(name);
+        var reach = doc.Reach;
+        int x0 = Math.Max(img.X, reach.X0), y0 = Math.Max(img.Y, reach.Y0);
+        int x1 = Math.Min(img.X + img.Width, reach.X1), y1 = Math.Min(img.Y + img.Height, reach.Y1);   // exclusive
+        if (x1 > x0 && y1 > y0)
+            for (int ty = Tile.Of(y0); ty <= Tile.Of(y1 - 1); ty++)
+            for (int tx = Tile.Of(x0); tx <= Tile.Of(x1 - 1); tx++)
             {
-                int dx = img.X + x;
-                if (dx < 0 || dx >= doc.Width) continue;
-                Array.Copy(img.Bgra, (y * img.Width + x) * 4, full, (dy * doc.Width + dx) * 4, 4);
+                int ox = tx * Tile.Size, oy = ty * Tile.Size;
+                int cx0 = Math.Max(x0, ox), cx1 = Math.Min(x1, ox + Tile.Size), cy0 = Math.Max(y0, oy), cy1 = Math.Min(y1, oy + Tile.Size);
+                var px = new byte[Tile.ByteCount];
+                for (int y = cy0; y < cy1; y++)
+                    img.Bgra.AsSpan(((y - img.Y) * img.Width + (cx0 - img.X)) * 4, (cx1 - cx0) * 4)
+                        .CopyTo(px.AsSpan((y - oy) * Tile.Stride + (cx0 - ox) * 4));
+                layer.Tiles.Set(new TileKey(tx, ty), TileData.Wrap(px));
             }
-        }
-        var step = LayerOps.AddFromPixels(doc, name, full);
-        return step;
+        return LayerOps.Insert(doc, layer, "Paste");
     }
 }

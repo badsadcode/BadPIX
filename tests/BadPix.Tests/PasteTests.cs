@@ -24,4 +24,22 @@ public class PasteTests
         Assert.Equal(255, c[3]);          // corner: white background, opaque
         Assert.Equal(255, c[0]);
     }
+
+    [Fact]
+    public void A_paste_bigger_than_the_canvas_arrives_whole()
+    {
+        // Tom's two-monitor Print Screen: wider than the canvas, centred, so it sticks out on both sides.
+        var doc = Document.CreateBlank(1000, 500, (255, 255, 255));
+        int w = 2400, h = 700;
+        var px = new byte[w * h * 4];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int i = (y * w + x) * 4; px[i] = (byte)x; px[i + 1] = (byte)y; px[i + 2] = 7; px[i + 3] = 255; }
+        doc.History.Push(PixelOps.PasteAsLayer(doc, new ClipImage((1000 - w) / 2, (500 - h) / 2, w, h, px)));
+        var layer = doc.ActiveLayer;
+        for (int y = 0; y < h; y += 37)
+        for (int x = 0; x < w; x += 41)
+        {
+            var p = Document.PixelOf(layer, x + (1000 - w) / 2, y + (500 - h) / 2);
+            Assert.Equal(((byte)x, (byte)y, (byte)7, (byte)255), (p.B, p.G, p.R, p.A));
+        }
+    }
 }

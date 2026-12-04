@@ -279,8 +279,60 @@ public sealed class CanvasHost : HwndHost
         CanvasCursor.Cross => Native.LoadCursor(0, Native.IDC_CROSS),
         CanvasCursor.Move => Native.LoadCursor(0, Native.IDC_SIZEALL),
         CanvasCursor.Hand => Native.LoadCursor(0, Native.IDC_HAND),
+        CanvasCursor.SizeWE => Native.LoadCursor(0, Native.IDC_SIZEWE),
+        CanvasCursor.SizeNS => Native.LoadCursor(0, Native.IDC_SIZENS),
+        CanvasCursor.SizeNWSE => Native.LoadCursor(0, Native.IDC_SIZENWSE),
+        CanvasCursor.SizeNESW => Native.LoadCursor(0, Native.IDC_SIZENESW),
+        CanvasCursor.Rotate => RotateCursor.Value,
         _ => Native.LoadCursor(0, Native.IDC_ARROW),
     };
+
+    /// <summary>Windows has no "rotate" cursor: a curved arrow, drawn here once (white with a black outline).</summary>
+    private static readonly Lazy<nint> RotateCursor = new(() =>
+    {
+        const int S = 32;
+        var white = new bool[S, S];
+        const double cx = 15.5, cy = 15.5, r = 8, from = -0.35 * Math.PI, to = 1.15 * Math.PI;   // the arc, clockwise in screen space
+        var tip = (X: cx + r * Math.Cos(to), Y: cy + r * Math.Sin(to));
+        var tan = (X: -Math.Sin(to), Y: Math.Cos(to));      // direction the arc travels at its end
+        var rad = (X: Math.Cos(to), Y: Math.Sin(to));
+        (double X, double Y)[] head =
+        [
+            (tip.X + 5 * tan.X, tip.Y + 5 * tan.Y),
+            (tip.X + 4 * rad.X - 1 * tan.X, tip.Y + 4 * rad.Y - 1 * tan.Y),
+            (tip.X - 4 * rad.X - 1 * tan.X, tip.Y - 4 * rad.Y - 1 * tan.Y),
+        ];
+        static double Side((double X, double Y) a, (double X, double Y) b, double x, double y) => (b.X - a.X) * (y - a.Y) - (b.Y - a.Y) * (x - a.X);
+        for (int y = 0; y < S; y++)
+        for (int x = 0; x < S; x++)
+        {
+            double px = x + 0.5, py = y + 0.5, dx = px - cx, dy = py - cy;
+            double ang = Math.Atan2(dy, dx);
+            if (ang < from) ang += 2 * Math.PI;
+            bool arc = Math.Abs(Math.Sqrt(dx * dx + dy * dy) - r) <= 1.1 && ang >= from && ang <= to;
+            double s1 = Side(head[0], head[1], px, py), s2 = Side(head[1], head[2], px, py), s3 = Side(head[2], head[0], px, py);
+            bool tri = (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
+            white[y, x] = arc || tri;
+        }
+        // Monochrome cursor planes: AND 1 + XOR 0 = transparent, AND 0 + XOR 0 = black, AND 0 + XOR 1 = white.
+        var and = new byte[S * S / 8];
+        var xor = new byte[S * S / 8];
+        for (int y = 0; y < S; y++)
+        for (int x = 0; x < S; x++)
+        {
+            bool w = white[y, x], outline = false;
+            for (int oy = -1; oy <= 1 && !w; oy++)
+            for (int ox = -1; ox <= 1; ox++)
+            {
+                int nx = x + ox, ny = y + oy;
+                if (nx >= 0 && ny >= 0 && nx < S && ny < S && white[ny, nx]) outline = true;
+            }
+            int bit = 7 - x % 8, i = y * (S / 8) + x / 8;
+            if (w) xor[i] |= (byte)(1 << bit);
+            else if (!outline) and[i] |= (byte)(1 << bit);
+        }
+        return Native.CreateCursor(0, 16, 16, S, S, and, xor);
+    });
 
     private static bool IsPen(nint wParam) => Native.GetPointerType((uint)Native.LoWord(wParam) & 0xFFFF, out var t) && t == Native.PT_PEN;
 
@@ -429,4 +481,4 @@ public sealed class CanvasHost : HwndHost
     }
 }
 
-public enum CanvasCursor { Arrow, None, Cross, Move, Hand }
+public enum CanvasCursor { Arrow, None, Cross, Move, Hand, SizeWE, SizeNS, SizeNWSE, SizeNESW, Rotate }

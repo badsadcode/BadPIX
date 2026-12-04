@@ -42,7 +42,7 @@ public sealed class CanvasRenderer : IDisposable
         LineVs = d.CreateVertexShader(lineVs);
         LinePs = d.CreatePixelShader(Compile(src, "PSLine", "ps_5_0"));
         LineLayout = d.CreateInputLayout([new InputElementDescription("POSITION", 0, Vortice.DXGI.Format.R32G32_Float, 0, 0)], lineVs);
-        LineConstants = d.CreateBuffer(new BufferDescription(16, BindFlags.ConstantBuffer));
+        LineConstants = d.CreateBuffer(new BufferDescription(32, BindFlags.ConstantBuffer));
         Trilinear = d.CreateSamplerState(SamplerDescription.LinearClamp);
         DabConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<DabCB>(), BindFlags.ConstantBuffer));
         MergeConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<MergeCB>(), BindFlags.ConstantBuffer));
@@ -91,7 +91,7 @@ internal struct MergeCB
 internal struct CompositeCB
 {
     public uint TilesX; public int DocW, DocH; public uint OpCount;
-    public uint StrokeMode; public float StrokeOpacity; public uint UseSel, Pad1;
+    public uint StrokeMode; public float StrokeOpacity; public uint UseSel, TilesY;
     public float StrokeR, StrokeG, StrokeB, StrokeA;
 }
 
@@ -103,6 +103,13 @@ internal struct OpGpu
     public const uint FlagLockAlpha = 1, FlagPassThrough = 2, FlagStrokePixels = 4, FlagStrokeMask = 8, FlagTransformed = 16, FlagHueSat = 32;
     public uint Kind, Ind, MaskInd; public float Opacity; public uint Blend, Flags, Pad0, Pad1;
     public float I0, I1, I2, I3, I4, I5, I6, I7, I8, I9, I10, I11;   // inverse transform rows (xyz used)
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct LineCB
+{
+    public float W, H; public uint Phase, Solid;
+    public float R, G, B, A;
 }
 
 [StructLayout(LayoutKind.Sequential)]

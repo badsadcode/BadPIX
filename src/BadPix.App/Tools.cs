@@ -3,7 +3,7 @@ using BadPix.Canvas;
 namespace BadPix.App;
 
 /// <summary>Which settings the options bar shows for a tool.</summary>
-public enum ToolOptions { Brush, Selection, Wand, HintOnly }
+public enum ToolOptions { Brush, Selection, Wand, Move, HintOnly }
 
 /// <summary>
 /// One tool, defined once: the toolbar, its shortcut command and the options bar are built from this list.
@@ -23,8 +23,8 @@ public static class ToolList
         new(CanvasTool.Eyedropper, "pick", "Pick colour", "", "I", ToolOptions.HintOnly, "Click to pick a colour from the picture (also: hold Alt, or right-click)"),
         new(CanvasTool.Hand, "hand", "Hand", "", "H", ToolOptions.HintOnly, "Drag to move the view (also: hold Space, or the middle mouse button)"),
         new(CanvasTool.Rotate, "rotate", "Rotate view", "", null, ToolOptions.HintOnly, "Drag to turn the view (also: hold R, or Shift+wheel) · 5 resets"),
-        new(CanvasTool.Move, "move", "Move", "✥", "V", ToolOptions.HintOnly,
-            "Drag to move the layer (with a selection: the selected pixels) · arrow keys nudge, Shift+arrow 10 px · Ctrl+T free transform", SymbolFont: true, GroupStart: true),
+        new(CanvasTool.Move, "move", "Move", "✥", "V", ToolOptions.Move,
+            "Drag to move · Ctrl: one axis · Alt: precise · arrows nudge (Shift: 10 px)", SymbolFont: true, GroupStart: true),
         new(CanvasTool.Crop, "crop", "Crop", "", "C", ToolOptions.HintOnly, "Drag the part to keep · Enter crops · Esc cancels"),
         new(CanvasTool.SelectRect, "rect", "Rectangle selection", "⬚", "M", ToolOptions.Selection,
             "Shift adds, Alt subtracts, Shift+Alt intersects · a click without dragging deselects", SymbolFont: true, GroupStart: true),

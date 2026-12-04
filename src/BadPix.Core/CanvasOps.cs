@@ -46,15 +46,16 @@ public static class CanvasOps
     }
 
     /// <summary>
-    /// Keeps the rectangle (x, y, w, h) of the image as the new canvas. Parts outside the old canvas (when growing) are
-    /// transparent; the masks' outside is white (shows).
+    /// Keeps the rectangle (x, y, w, h) of the image as the new canvas; everything outside it is dropped. Growing the
+    /// canvas shows layer pixels that were kept beyond the old edge; elsewhere it's transparent (masks: white, shows).
     /// </summary>
     public static HistoryStep Crop(Document doc, int x, int y, int w, int h, string label = "Crop")
     {
         int oldW = doc.Width, oldH = doc.Height;
+        var reach = doc.Reach;   // pixels beyond the old canvas edge come back into view when the canvas grows over them
         var move = Homography.Translation(-x, -y);
         return Rebuild(doc, label, w, h,
-            set => Resample.Transform(set, oldW, oldH, move, w, h),
+            set => Resample.Transform(set, reach, move, PixelRect.Canvas(w, h)),
             sel => sel?.Transformed(move, w, h));
     }
 
@@ -133,12 +134,12 @@ public static class TransformOps
     /// <summary>The raster layers a transform of <paramref name="node"/> moves (a group moves everything inside).</summary>
     public static List<Layer> Targets(Layer node) => node.SelfAndDescendants().Where(l => l.HasPixels).ToList();
 
-    /// <summary>Area the transform handles go around: the layers' visible content (or null if they're empty).</summary>
+    /// <summary>Area the transform handles go around: the layers' content, off-canvas parts included (null if empty).</summary>
     public static (int X0, int Y0, int X1, int Y1)? ContentBounds(Document doc, IEnumerable<Layer> layers)
     {
         (int X0, int Y0, int X1, int Y1)? box = null;
         foreach (var l in layers)
-            if (Resample.OpaqueBounds(l.Tiles, doc.Width, doc.Height) is { } b)
+            if (Resample.OpaqueBounds(l.Tiles, doc.Reach) is { } b)
                 box = box is { } a ? (Math.Min(a.X0, b.X0), Math.Min(a.Y0, b.Y0), Math.Max(a.X1, b.X1), Math.Max(a.Y1, b.Y1)) : b;
         return box;
     }
@@ -162,7 +163,7 @@ public static class TransformOps
 
     private static void Apply(Document doc, Layer l, TileSet set, bool mask, Homography transform, List<TileChange> changes)
     {
-        var fresh = Resample.Transform(set, doc.Width, doc.Height, transform, doc.Width, doc.Height);
+        var fresh = Resample.Transform(set, doc.Reach, transform, doc.Reach);   // what goes off the canvas is kept
         var keys = set.Tiles.Select(t => t.Key).Union(fresh.Keys).ToList();
         var olds = keys.ToDictionary(k => k, set.Get);
         foreach (var k in keys) set.Set(k, null);
@@ -228,7 +229,7 @@ public static class TransformOps
     /// </summary>
     public static HistoryStep Drop(Document doc, Floating f, Homography transform, string label)
     {
-        var moved = Resample.Transform(f.Layer.Tiles, doc.Width, doc.Height, transform, doc.Width, doc.Height);
+        var moved = Resample.Transform(f.Layer.Tiles, doc.Reach, transform, doc.Reach);
         var original = f.LiftList.ToDictionary(c => c.Key, c => c.Before);       // tiles the lift changed: as they were before it
         var preDrop = moved.Keys.ToDictionary(k => k, f.Source.Tiles.Get);    // the rest were untouched by the lift
         var changes = new List<TileChange>();

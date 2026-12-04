@@ -19,7 +19,8 @@ public readonly record struct DisplayState(
     uint AntPhase = 0,
     IReadOnlyList<IReadOnlyList<Vector2>>? Outlines = null,
     bool CloseOutlines = true,
-    (float X0, float Y0, float X1, float Y1)? Crop = null);
+    (float X0, float Y0, float X1, float Y1)? Crop = null,
+    IReadOnlyList<Vector2>? Highlight = null);
 
 /// <summary>The GPU has no room for more layer tiles (see <see cref="DocumentGpu.MaxSlots"/>).</summary>
 public sealed class GpuTileBudgetException(string message) : Exception(message);
@@ -46,6 +47,8 @@ public sealed class DocumentGpu : IDisposable
     private readonly CanvasRenderer _r;
     private readonly Document _doc;
     private readonly int _tileCount;
+    // Layer/mask lookup tables cover the document's reach (Document.Reach): 3 × 3 canvases of tiles.
+    private readonly int _tableW, _tableCount;
 
     // composite (full grid, mipmapped) and stroke mask (full grid)
     private readonly ID3D11Texture2D _composite, _mask, _scratch;
@@ -98,6 +101,8 @@ public sealed class DocumentGpu : IDisposable
         _r = renderer;
         _doc = doc;
         _tileCount = doc.TilesX * doc.TilesY;
+        _tableW = 3 * doc.TilesX;
+        _tableCount = 9 * _tileCount;
         Size = (doc.Width, doc.Height);
         if (_tileCount > MaxCanvasTiles)
             throw new NotSupportedException($"This canvas needs {_tileCount} tiles; this version of BadPIX handles up to {MaxCanvasTiles} " +
@@ -151,7 +156,10 @@ public sealed class DocumentGpu : IDisposable
     /// <summary>Layer tiles currently on the GPU (all layers), for diagnostics.</summary>
     public int UsedSlots => _nextSlot - _freeSlots.Count;
 
+    /// <summary>A canvas tile's slice in the full-grid textures (composite, stroke mask, selection).</summary>
     private int TileIndex(TileKey k) => k.Y * _doc.TilesX + k.X;
+    /// <summary>A tile's entry in a layer's lookup table (any tile within reach).</summary>
+    private int TableIndex(TileKey k) => (k.Y + _doc.TilesY) * _tableW + k.X + _doc.TilesX;
 
     // ------------------------------------------------------------------ the layer stack
 
@@ -176,11 +184,11 @@ public sealed class DocumentGpu : IDisposable
         foreach (var key in wanted)
         {
             if (_slots.ContainsKey(key)) continue;
-            var table = new int[_tileCount];
+            var table = new int[_tableCount];
             Array.Fill(table, -1);
             _slots[key] = table;
             var tiles = key.Item2 ? key.Item1.Mask!.Tiles : key.Item1.Tiles;
-            foreach (var (k, t) in tiles.Tiles) if (_doc.Contains(k)) Upload(key.Item1, k, t, key.Item2);
+            foreach (var (k, t) in tiles.Tiles) if (_doc.InReach(k)) Upload(key.Item1, k, t, key.Item2);
         }
         _stackDirty = true;
         InvalidateAll();
@@ -193,7 +201,11 @@ public sealed class DocumentGpu : IDisposable
     public unsafe void Upload(Layer layer, TileKey key, TileData? tile, bool mask = false)
     {
         if (!_slots.TryGetValue((layer, mask), out var table)) return; // not in the tree (yet): SyncLayers uploads it
-        int ti = TileIndex(key);
+        // The document changed size (undoing a crop puts the old size back before its tiles): this copy is about to be
+        // replaced by one of the right size, which uploads everything. Its tables can't hold these tiles.
+        if (Size != (_doc.Width, _doc.Height)) return;
+        if (!_doc.InReach(key)) return;
+        int ti = TableIndex(key);
         if (tile == null)
         {
             if (table[ti] >= 0) { _freeSlots.Push(table[ti]); table[ti] = -1; _stackDirty = true; }
@@ -204,7 +216,8 @@ public sealed class DocumentGpu : IDisposable
             fixed (byte* p = tile.Pixels)
                 Ctx.UpdateSubresource(Page(slot).Tex, (uint)(slot % PageSlots), null, (nint)p, Tile.Stride, 0);
         }
-        _dirtyTiles.Add(ti);
+        if (_doc.Contains(key)) _dirtyTiles.Add(TileIndex(key));
+        else _stackDirty = true;  // off the canvas: nothing to re-blend, but a transform preview may show it
     }
 
     /// <summary>
@@ -296,12 +309,12 @@ public sealed class DocumentGpu : IDisposable
     private void UpdateStackBuffers()
     {
         var offsets = new Dictionary<(Layer, bool), uint>();
-        var ind = new uint[Math.Max(1, _slots.Count) * _tileCount];
+        var ind = new uint[Math.Max(1, _slots.Count) * _tableCount];
         int n = 0;
         foreach (var (key, table) in _slots)
         {
-            offsets[key] = (uint)(n * _tileCount);
-            for (int t = 0; t < _tileCount; t++) ind[n * _tileCount + t] = (uint)(table[t] + 1);
+            offsets[key] = (uint)(n * _tableCount);
+            for (int t = 0; t < _tableCount; t++) ind[n * _tableCount + t] = (uint)(table[t] + 1);
             n++;
         }
         var ops = new List<OpGpu>();
@@ -368,7 +381,7 @@ public sealed class DocumentGpu : IDisposable
         if (_indirect == null || _indirectCapacity < ind.Length)
         {
             _indirectSrv?.Dispose(); _indirect?.Dispose();
-            _indirectCapacity = Math.Max(ind.Length, _tileCount * 8);
+            _indirectCapacity = Math.Max(ind.Length, _tableCount * 8);
             _indirect = Device.CreateBuffer(new BufferDescription((uint)(_indirectCapacity * 4), BindFlags.ShaderResource, ResourceUsage.Default,
                 CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 4));
             _indirectSrv = Device.CreateShaderResourceView(_indirect);
@@ -423,7 +436,7 @@ public sealed class DocumentGpu : IDisposable
         {
             TilesX = (uint)_doc.TilesX, DocW = _doc.Width, DocH = _doc.Height, OpCount = (uint)_opCount,
             StrokeMode = brush?.Mode == BrushMode.Erase ? 1u : 0u, StrokeOpacity = brush?.Opacity ?? 0,
-            UseSel = _selShown != null ? 1u : 0u,
+            UseSel = _selShown != null ? 1u : 0u, TilesY = (uint)_doc.TilesY,
             StrokeR = (brush?.Color.R ?? 0) / 255f, StrokeG = (brush?.Color.G ?? 0) / 255f, StrokeB = (brush?.Color.B ?? 0) / 255f, StrokeA = 1,
         };
         Ctx.UpdateSubresource(in cb, _r.CompositeConstants);
@@ -581,8 +594,8 @@ public sealed class DocumentGpu : IDisposable
         for (int i = 0; i < keys.Count; i++)
         {
             int ti = TileIndex(keys[i]);
-            bool fresh = table[ti] < 0;
-            int slot = slots[i] = EnsureSlot(table, ti);
+            bool fresh = table[TableIndex(keys[i])] < 0;
+            int slot = slots[i] = EnsureSlot(table, TableIndex(keys[i]));
             var rtv = SlotRtv(slot);
             if (fresh) Ctx.ClearRenderTargetView(rtv, mask ? new Color4(1, 1, 1, 1) : new Color4(0, 0, 0, 0)); // the default: white mask, transparent pixels
             Ctx.CopySubresourceRegion(_scratch, 0, 0, 0, 0, Page(slot).Tex, (uint)(slot % PageSlots));
@@ -669,12 +682,19 @@ public sealed class DocumentGpu : IDisposable
         Ctx.Draw(3, 0);
         Ctx.PSSetShaderResource(0, null!);
         Ctx.PSSetShaderResource(1, null!);
+        if (s.Highlight is { Count: > 1 } hl) DrawOutlines([hl], true, s.Width, s.Height, 0, HighlightColor);
         if (s.Outlines is { Count: > 0 } outlines) DrawOutlines(outlines, s.CloseOutlines, s.Width, s.Height, s.AntPhase);
         Ctx.OMSetRenderTargets((ID3D11RenderTargetView)null!);
     }
 
-    /// <summary>Dashed black-and-white lines (screen pixels): shapes and lasso paths while they're being drawn.</summary>
-    private unsafe void DrawOutlines(IReadOnlyList<IReadOnlyList<Vector2>> outlines, bool close, int w, int h, uint phase)
+    /// <summary>The outline of the layer the move tool would pick (BadPIX red).</summary>
+    private static readonly Vector4 HighlightColor = new(0xE8 / 255f, 0x34 / 255f, 0x3A / 255f, 1);
+
+    /// <summary>
+    /// Lines in screen pixels: dashed black-and-white (shapes and lasso paths being drawn), or one solid colour (the
+    /// move tool's hover outline).
+    /// </summary>
+    private unsafe void DrawOutlines(IReadOnlyList<IReadOnlyList<Vector2>> outlines, bool close, int w, int h, uint phase, Vector4? solid = null)
     {
         var verts = new List<Vector2>();
         foreach (var o in outlines)
@@ -693,7 +713,11 @@ public sealed class DocumentGpu : IDisposable
         var span = new Span<Vector2>((void*)map.DataPointer, verts.Count);
         for (int i = 0; i < verts.Count; i++) span[i] = verts[i];
         Ctx.Unmap(_lineVb, 0);
-        var cb = new Vector4(w, h, BitConverter.UInt32BitsToSingle(phase), 0);
+        var cb = new LineCB
+        {
+            W = w, H = h, Phase = phase, Solid = solid != null ? 1u : 0u,
+            R = solid?.X ?? 0, G = solid?.Y ?? 0, B = solid?.Z ?? 0, A = solid?.W ?? 0,
+        };
         Ctx.UpdateSubresource(in cb, _r.LineConstants);
         Ctx.IASetInputLayout(_r.LineLayout);
         Ctx.IASetPrimitiveTopology(PrimitiveTopology.LineList);

@@ -95,6 +95,16 @@ public sealed class Document
 
     public bool Contains(TileKey k) => k.X >= 0 && k.Y >= 0 && k.X < TilesX && k.Y < TilesY;
 
+    /// <summary>
+    /// How far layers keep pixels beyond the canvas: one canvas size past each edge (whole tiles). Moving or
+    /// transforming a layer partly off the canvas keeps what sticks out (within this), so it can be moved back.
+    /// Crop, canvas size, image size and rotating the canvas start from the visible canvas and drop the rest.
+    /// </summary>
+    public PixelRect Reach => new(-TilesX * Tile.Size, -TilesY * Tile.Size, 2 * TilesX * Tile.Size, 2 * TilesY * Tile.Size);
+
+    /// <summary>Tile keys a layer may hold (see <see cref="Reach"/>).</summary>
+    public bool InReach(TileKey k) => k.X >= -TilesX && k.Y >= -TilesY && k.X < 2 * TilesX && k.Y < 2 * TilesY;
+
     /// <summary>Position of <paramref name="l"/> among its siblings (0 = bottom).</summary>
     public int IndexOf(Layer l) => SiblingsOf(l).IndexOf(l);
 
@@ -205,6 +215,7 @@ public sealed class Document
         var dst = new byte[CheckedBufferSize()];
         foreach (var (key, tile) in layer.Tiles.Tiles)
         {
+            if (key.X < 0 || key.Y < 0) continue;  // beyond the canvas: not part of the picture
             int x0 = key.X * Tile.Size, y0 = key.Y * Tile.Size;
             int w = Math.Min(Tile.Size, Width - x0), h = Math.Min(Tile.Size, Height - y0);
             if (w <= 0 || h <= 0) continue;
@@ -224,14 +235,36 @@ public sealed class Document
     internal int CheckedBufferSize() =>
         (long)Width * Height * 4 <= int.MaxValue ? Width * Height * 4 : throw new InvalidOperationException("Image too large for a single buffer.");
 
-    /// <summary>A layer's straight-alpha BGRA pixel, or transparent outside the canvas.</summary>
+    /// <summary>A layer's straight-alpha BGRA pixel at document coordinates (also beyond the canvas), transparent where it has none.</summary>
     public static (byte B, byte G, byte R, byte A) PixelOf(Layer layer, int x, int y)
     {
-        var tile = layer.Tiles.Get(new TileKey(x / Tile.Size, y / Tile.Size));
+        int tx = Tile.Of(x), ty = Tile.Of(y);
+        var tile = layer.Tiles.Get(new TileKey(tx, ty));
         if (tile == null) return default;
-        int i = (y % Tile.Size) * Tile.Stride + (x % Tile.Size) * 4;
+        int i = (y - ty * Tile.Size) * Tile.Stride + (x - tx * Tile.Size) * 4;
         var p = tile.Pixels;
         return (p[i], p[i + 1], p[i + 2], p[i + 3]);
+    }
+
+    /// <summary>
+    /// The layer whose pixels you see at a document point: the topmost visible raster layer (inside visible groups) with
+    /// something there (alpha, opacity and mask all above zero). Null when there's nothing. The move tool picks with it.
+    /// </summary>
+    public Layer? LayerAt(int x, int y)
+    {
+        Layer? Find(IReadOnlyList<Layer> list)
+        {
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                var l = list[i];
+                if (!l.Visible || l.Opacity <= 0) continue;
+                if (l.HasActiveMask && Contains(new TileKey(Tile.Of(x), Tile.Of(y))) && l.Mask!.ValueAt(x, y) == 0) continue;
+                if (l.IsGroup) { if (Find(l.Children) is { } hit) return hit; continue; }
+                if (l.HasPixels && PixelOf(l, x, y).A > 0) return l;
+            }
+            return null;
+        }
+        return Find(_layers);
     }
 
     /// <summary>The visible (composited) straight-alpha BGRA pixel at document coordinates.</summary>

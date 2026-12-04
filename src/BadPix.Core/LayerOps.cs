@@ -25,7 +25,7 @@ public static class LayerOps
         return (list, list.IndexOf(a) + 1);
     }
 
-    private static HistoryStep Insert(Document doc, Layer layer, string label)
+    internal static HistoryStep Insert(Document doc, Layer layer, string label)
     {
         var before = doc.CaptureStack();
         var (list, index) = InsertionPoint(doc);

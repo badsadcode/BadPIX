@@ -93,7 +93,10 @@ public partial class MainWindow
         }
         if (img == null) { ShowNotice("There's no image on the clipboard."); return; }
         Run(PixelOps.PasteAsLayer(Doc, img));
-        ShowNotice($"Pasted {img.Width} × {img.Height} px as a new layer.");
+        ShowNotice(img.Width > Doc.Width || img.Height > Doc.Height
+            ? $"Pasted {img.Width} × {img.Height} px as a new layer. It's bigger than the canvas: the rest waits past the edges. " +
+              "Move it, scale it down (Ctrl+T), or grow the canvas (Image › Canvas size)."
+            : $"Pasted {img.Width} × {img.Height} px as a new layer.");
     }
 
     /// <summary>An image from another program, centred on the canvas.</summary>

@@ -70,19 +70,24 @@ public readonly record struct Homography(double A, double B, double C, double D,
 /// </summary>
 public static class Resample
 {
-    /// <summary>A straight-alpha BGRA pixel of a tile set (outside stored tiles: the set's default).</summary>
-    private static (float B, float G, float R, float A) Texel(TileSet tiles, int x, int y, int w, int h)
+    /// <summary>A straight-alpha BGRA pixel of a tile set (outside stored tiles or outside <paramref name="b"/>: the default).</summary>
+    private static (float B, float G, float R, float A) Texel(TileSet tiles, int x, int y, PixelRect b)
     {
-        if (x < 0 || y < 0 || x >= w || y >= h) return tiles.WhiteByDefault ? (1, 1, 1, 1) : (0, 0, 0, 0);
-        var t = tiles.Get(new TileKey(x / Tile.Size, y / Tile.Size));
+        if (!b.Contains(x, y)) return tiles.WhiteByDefault ? (1, 1, 1, 1) : (0, 0, 0, 0);
+        int tx = Tile.Of(x), ty = Tile.Of(y);
+        var t = tiles.Get(new TileKey(tx, ty));
         if (t == null) return tiles.WhiteByDefault ? (1, 1, 1, 1) : (0, 0, 0, 0);
-        int i = (y % Tile.Size) * Tile.Stride + (x % Tile.Size) * 4;
+        int i = (y - ty * Tile.Size) * Tile.Stride + (x - tx * Tile.Size) * 4;
         var p = t.Pixels;
         return (p[i] / 255f, p[i + 1] / 255f, p[i + 2] / 255f, p[i + 3] / 255f);
     }
 
     /// <summary>Bilinear sample at document point (sx, sy) (pixel centres at +0.5), premultiplied, returned straight.</summary>
-    public static (float B, float G, float R, float A) Bilinear(TileSet tiles, double sx, double sy, int w, int h)
+    public static (float B, float G, float R, float A) Bilinear(TileSet tiles, double sx, double sy, int w, int h) =>
+        Bilinear(tiles, sx, sy, PixelRect.Canvas(w, h));
+
+    /// <summary>Bilinear sample; pixels outside <paramref name="b"/> count as the default.</summary>
+    public static (float B, float G, float R, float A) Bilinear(TileSet tiles, double sx, double sy, PixelRect b)
     {
         double fx = sx - 0.5, fy = sy - 0.5;
         int x0 = (int)Math.Floor(fx), y0 = (int)Math.Floor(fy);
@@ -92,10 +97,10 @@ public static class Resample
         {
             pb += c.B * c.A * wgt; pg += c.G * c.A * wgt; pr += c.R * c.A * wgt; pa += c.A * wgt;
         }
-        Acc(Texel(tiles, x0, y0, w, h), (1 - tx) * (1 - ty));
-        Acc(Texel(tiles, x0 + 1, y0, w, h), tx * (1 - ty));
-        Acc(Texel(tiles, x0, y0 + 1, w, h), (1 - tx) * ty);
-        Acc(Texel(tiles, x0 + 1, y0 + 1, w, h), tx * ty);
+        Acc(Texel(tiles, x0, y0, b), (1 - tx) * (1 - ty));
+        Acc(Texel(tiles, x0 + 1, y0, b), tx * (1 - ty));
+        Acc(Texel(tiles, x0, y0 + 1, b), (1 - tx) * ty);
+        Acc(Texel(tiles, x0 + 1, y0 + 1, b), tx * ty);
         return pa <= 0 ? (0, 0, 0, 0) : (pb / pa, pg / pa, pr / pa, pa);
     }
 
@@ -104,20 +109,29 @@ public static class Resample
     /// <paramref name="transform"/> (source → destination), on a <paramref name="newW"/>×<paramref name="newH"/> canvas.
     /// Only the region the transformed source covers is computed; everything else is the default.
     /// </summary>
-    public static Dictionary<TileKey, TileData?> Transform(TileSet src, int w, int h, Homography transform, int newW, int newH)
+    public static Dictionary<TileKey, TileData?> Transform(TileSet src, int w, int h, Homography transform, int newW, int newH) =>
+        Transform(src, PixelRect.Canvas(w, h), transform, PixelRect.Canvas(newW, newH));
+
+    /// <summary>
+    /// The pixels of <paramref name="src"/> inside <paramref name="from"/>, through <paramref name="transform"/>,
+    /// kept inside <paramref name="to"/>. With a document's <see cref="Document.Reach"/> for both, pixels moved off the
+    /// canvas are kept (layer moves and transforms); with the canvas for both, they are cut off (canvas operations).
+    /// </summary>
+    public static Dictionary<TileKey, TileData?> Transform(TileSet src, PixelRect from, Homography transform, PixelRect to)
     {
         var result = new Dictionary<TileKey, TileData?>();
-        if (src.Count == 0 && !src.WhiteByDefault) return result;
-        // Bounding box of the source content, through the transform, clipped to the new canvas.
-        var (sx0, sy0, sx1, sy1) = ContentBounds(src, w, h);
+        // Only stored tiles can change anything: elsewhere the default maps to the default (transparent, or white masks).
+        if (src.Count == 0) return result;
+        // Bounding box of the source content, through the transform, clipped to the destination.
+        var (sx0, sy0, sx1, sy1) = ContentBounds(src, from);
         var corners = new[] { transform.Apply(sx0, sy0), transform.Apply(sx1, sy0), transform.Apply(sx1, sy1), transform.Apply(sx0, sy1) };
-        int dx0 = Math.Max(0, (int)Math.Floor(corners.Min(c => c.X)) - 1), dy0 = Math.Max(0, (int)Math.Floor(corners.Min(c => c.Y)) - 1);
-        int dx1 = Math.Min(newW - 1, (int)Math.Ceiling(corners.Max(c => c.X)) + 1), dy1 = Math.Min(newH - 1, (int)Math.Ceiling(corners.Max(c => c.Y)) + 1);
+        int dx0 = (int)Math.Max(to.X0, Math.Floor(corners.Min(c => c.X)) - 1), dy0 = (int)Math.Max(to.Y0, Math.Floor(corners.Min(c => c.Y)) - 1);
+        int dx1 = (int)Math.Min(to.X1 - 1, Math.Ceiling(corners.Max(c => c.X)) + 1), dy1 = (int)Math.Min(to.Y1 - 1, Math.Ceiling(corners.Max(c => c.Y)) + 1);
         if (dx1 < dx0 || dy1 < dy0) return result;
         var inv = transform.Inverse();
         bool exact = transform.IsIntegerTranslation;
-        for (int ty = dy0 / Tile.Size; ty <= dy1 / Tile.Size; ty++)
-        for (int tx = dx0 / Tile.Size; tx <= dx1 / Tile.Size; tx++)
+        for (int ty = Tile.Of(dy0); ty <= Tile.Of(dy1); ty++)
+        for (int tx = Tile.Of(dx0); tx <= Tile.Of(dx1); tx++)
         {
             var px = new byte[Tile.ByteCount];
             if (src.WhiteByDefault) px.AsSpan().Fill(255);
@@ -130,7 +144,7 @@ public static class Resample
                     int dx = tx * Tile.Size + x;
                     if (dx < dx0 || dx > dx1) continue;
                     var (sx, sy) = inv.Apply(dx + 0.5, dy + 0.5);
-                    var c = exact ? Texel(src, (int)Math.Floor(sx), (int)Math.Floor(sy), w, h) : Bilinear(src, sx, sy, w, h);
+                    var c = exact ? Texel(src, (int)Math.Floor(sx), (int)Math.Floor(sy), from) : Bilinear(src, sx, sy, from);
                     int o = y * Tile.Stride + x * 4;
                     px[o] = BrushMath.ToByte(c.B); px[o + 1] = BrushMath.ToByte(c.G); px[o + 2] = BrushMath.ToByte(c.R); px[o + 3] = BrushMath.ToByte(c.A);
                 }
@@ -140,22 +154,25 @@ public static class Resample
         return result;
     }
 
-    /// <summary>Bounding rectangle (document units) of the stored tiles, the whole canvas for white-default sets.</summary>
-    public static (double X0, double Y0, double X1, double Y1) ContentBounds(TileSet tiles, int w, int h)
+    /// <summary>Bounding rectangle (document units) of the stored tiles inside <paramref name="b"/> (all of it when none are stored).</summary>
+    public static (double X0, double Y0, double X1, double Y1) ContentBounds(TileSet tiles, PixelRect b)
     {
-        if (tiles.WhiteByDefault || tiles.Count == 0) return (0, 0, w, h);
+        if (tiles.Count == 0) return (b.X0, b.Y0, b.X1, b.Y1);
         int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
         foreach (var (k, _) in tiles.Tiles)
         {
             minX = Math.Min(minX, k.X); minY = Math.Min(minY, k.Y); maxX = Math.Max(maxX, k.X); maxY = Math.Max(maxY, k.Y);
         }
-        return (minX * Tile.Size, minY * Tile.Size, Math.Min(w, (maxX + 1) * Tile.Size), Math.Min(h, (maxY + 1) * Tile.Size));
+        return (Math.Max(b.X0, minX * Tile.Size), Math.Max(b.Y0, minY * Tile.Size), Math.Min(b.X1, (maxX + 1) * Tile.Size), Math.Min(b.Y1, (maxY + 1) * Tile.Size));
     }
 
-    /// <summary>Tight bounding box of non-transparent pixels (inclusive), or null when empty.</summary>
-    public static (int X0, int Y0, int X1, int Y1)? OpaqueBounds(TileSet tiles, int w, int h)
+    /// <summary>Tight bounding box of non-transparent pixels on the canvas (inclusive), or null when empty.</summary>
+    public static (int X0, int Y0, int X1, int Y1)? OpaqueBounds(TileSet tiles, int w, int h) => OpaqueBounds(tiles, PixelRect.Canvas(w, h));
+
+    /// <summary>Tight bounding box of non-transparent pixels inside <paramref name="b"/> (inclusive), or null when empty.</summary>
+    public static (int X0, int Y0, int X1, int Y1)? OpaqueBounds(TileSet tiles, PixelRect b)
     {
-        int x0 = int.MaxValue, y0 = int.MaxValue, x1 = -1, y1 = -1;
+        int x0 = int.MaxValue, y0 = int.MaxValue, x1 = int.MinValue, y1 = int.MinValue;
         foreach (var (k, t) in tiles.Tiles)
         {
             var p = t.Pixels;
@@ -164,11 +181,11 @@ public static class Resample
             {
                 if (p[y * Tile.Stride + x * 4 + 3] == 0) continue;
                 int dx = k.X * Tile.Size + x, dy = k.Y * Tile.Size + y;
-                if (dx >= w || dy >= h) continue;
+                if (!b.Contains(dx, dy)) continue;
                 if (dx < x0) x0 = dx; if (dy < y0) y0 = dy; if (dx > x1) x1 = dx; if (dy > y1) y1 = dy;
             }
         }
-        return x1 < 0 ? null : (x0, y0, x1, y1);
+        return x1 == int.MinValue ? null : (x0, y0, x1, y1);
     }
 
     // ------------------------------------------------------------------ whole-buffer helpers (canvas operations)
@@ -180,6 +197,7 @@ public static class Resample
         if (tiles.WhiteByDefault) dst.AsSpan().Fill(255);
         foreach (var (k, t) in tiles.Tiles)
         {
+            if (k.X < 0 || k.Y < 0) continue;  // beyond the canvas (kept by layer moves): not part of the picture
             int x0 = k.X * Tile.Size, y0 = k.Y * Tile.Size;
             int cw = Math.Min(Tile.Size, w - x0), ch = Math.Min(Tile.Size, h - y0);
             if (cw <= 0 || ch <= 0) continue;

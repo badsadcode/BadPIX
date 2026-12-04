@@ -16,6 +16,16 @@ public static class Tile
 
     /// <summary>Number of tiles needed to cover <paramref name="pixels"/> pixels.</summary>
     public static int CountFor(int pixels) => (pixels + Size - 1) / Size;
+
+    /// <summary>The tile column/row holding pixel <paramref name="px"/>, also left of / above the canvas (negative).</summary>
+    public static int Of(int px) => px >= 0 ? px / Size : (px + 1) / Size - 1;
+}
+
+/// <summary>A pixel rectangle, <see cref="X1"/> and <see cref="Y1"/> exclusive.</summary>
+public readonly record struct PixelRect(int X0, int Y0, int X1, int Y1)
+{
+    public static PixelRect Canvas(int w, int h) => new(0, 0, w, h);
+    public bool Contains(int x, int y) => x >= X0 && y >= Y0 && x < X1 && y < Y1;
 }
 
 /// <summary>Position of a tile in the tile grid (not in pixels).</summary>

@@ -56,7 +56,8 @@ public static class ProjectFile
 {
     public const string Extension = ".badpix";
     public const string MimeType = "application/x-badpix";
-    /// <summary>1: flat list of raster layers. 2: groups (nested "children") and masks. 3: adjustment layers.</summary>
+    /// <summary>1: flat list of raster layers. 2: groups (nested "children") and masks. 3: adjustment layers, and tiles
+    /// beyond the canvas edge (negative or past the size, within <see cref="Document.Reach"/>).</summary>
     public const int FormatVersion = 3;
     public const int BackupCount = 2;
     public const int MaxLayers = 1000;
@@ -291,12 +292,12 @@ public static class ProjectFile
         if (chunkVersion != 1) throw new InvalidDataException($"Layer '{layerName}': unknown tile data version {chunkVersion}.");
         if (r.ReadInt32() != Tile.Size) throw new InvalidDataException($"Layer '{layerName}': unsupported tile size.");
         int count = r.ReadInt32();
-        if (count < 0 || count > doc.TilesX * doc.TilesY) throw new InvalidDataException($"Layer '{layerName}': {count} tiles can't fit this canvas.");
+        if (count < 0 || count > 9 * doc.TilesX * doc.TilesY) throw new InvalidDataException($"Layer '{layerName}': {count} tiles can't fit this canvas.");
         for (int i = 0; i < count; i++)
         {
             var key = new TileKey(r.ReadInt32(), r.ReadInt32());
             int len = r.ReadInt32();
-            if (!doc.Contains(key)) throw new InvalidDataException($"Layer '{layerName}': tile {key} is outside the canvas.");
+            if (!doc.InReach(key)) throw new InvalidDataException($"Layer '{layerName}': tile {key} is too far outside the canvas.");
             if (len <= 0 || len > Tile.ByteCount * 2) throw new InvalidDataException($"Layer '{layerName}': tile {key} has an impossible size.");
             var compressed = r.ReadBytes(len);
             if (compressed.Length != len) throw new InvalidDataException($"Layer '{layerName}': the file ends in the middle of tile {key}.");
