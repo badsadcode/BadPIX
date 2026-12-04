@@ -11,6 +11,8 @@ public partial class MainWindow
 {
     /// <summary>What we last copied, with where it came from (paste puts it back in place). Null after copying elsewhere.</summary>
     private ClipImage? _clip;
+    /// <summary>The colour space <see cref="_clip"/> is in (the document it was copied from).</summary>
+    private ColorProfile _clipProfile = ColorProfile.Srgb;
     private const string ClipMarker = "BadPIX.ClipPosition";
 
     private Document Doc => _canvas.Document;
@@ -61,8 +63,11 @@ public partial class MainWindow
         var clip = PixelOps.Copy(Doc, merged ? _canvas.ReadComposite() : null);
         if (clip == null) { ShowNotice("Nothing to copy there."); return false; }
         _clip = clip;
-        // PNG keeps transparency for apps that read it; the plain bitmap is for everything else.
-        var bmp = BitmapSource.Create(clip.Width, clip.Height, 96, 96, PixelFormats.Bgra32, null, clip.Bgra, clip.Width * 4);
+        _clipProfile = Doc.Profile;
+        // Other programs expect sRGB. PNG keeps transparency for apps that read it; the plain bitmap is for everything else.
+        var outside = clip.Bgra;
+        if (!Doc.Profile.IsSrgb) { outside = (byte[])clip.Bgra.Clone(); new ColorTransform(Doc.Profile, ColorProfile.Srgb).ApplyBgra(outside); }
+        var bmp = BitmapSource.Create(clip.Width, clip.Height, 96, 96, PixelFormats.Bgra32, null, outside, clip.Width * 4);
         var png = new MemoryStream();
         var enc = new PngBitmapEncoder();
         enc.Frames.Add(BitmapFrame.Create(bmp));
@@ -92,6 +97,14 @@ public partial class MainWindow
             return;
         }
         if (img == null) { ShowNotice("There's no image on the clipboard."); return; }
+        // Into this picture's colours: our own copies come from a document's profile, other programs' images are sRGB.
+        var from = img == _clip ? _clipProfile : ColorProfile.Srgb;
+        if (!from.SameAs(Doc.Profile))
+        {
+            var px = (byte[])img.Bgra.Clone();
+            new ColorTransform(from, Doc.Profile).ApplyBgra(px);
+            img = img with { Bgra = px };
+        }
         Run(PixelOps.PasteAsLayer(Doc, img));
         ShowNotice(img.Width > Doc.Width || img.Height > Doc.Height
             ? $"Pasted {img.Width} × {img.Height} px as a new layer. It's bigger than the canvas: the rest waits past the edges. " +

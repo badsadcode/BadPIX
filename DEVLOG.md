@@ -118,3 +118,21 @@ share one button (rectangle/ellipse, lasso/polygon): press and hold for the othe
 **Bloopers:** the tool icons first didn't show at all (their button drew its content as text), then came out nearly
 black (Windows' default radio button colour; Tom spotted it), and undo/redo were invisible because they still asked
 for their old font glyph by name. Menus had never shown icons at all: the menu template had no place for one.
+
+## #13 · 2026-12-04 · "True colours (part one)"
+
+**Built:** colour profiles. An opened picture keeps the profile it was saved with (sRGB, Display P3, Adobe RGB…), so no
+colours are lost on opening; projects store it (`.badpix` format 4), exports embed it (PNG, JPEG, TIFF; BMP gets sRGB
+pixels). The screen is corrected for the monitor the window is on: BadPIX reads the monitor's profile from Windows and
+the GPU converts picture → monitor (tone curves, matrix, inverse curves; matches the CPU within one level). Image ›
+Convert to profile / Assign profile (undoable), View › Colour-correct the screen (to compare), clipboard images
+converted to and from sRGB for other programs. Our own ICC reader/writer for matrix-and-curves profiles (sRGB, P3,
+Adobe RGB, almost all monitors); others fall back to Windows' converter. Meet **Nerah**, the Bad Ideas Works character,
+whose pictures are now our test photos. 151 tests.
+**Checked by hand:** Nerah's WebP photos open as sRGB, and on the DELL the status bar says "screen: DELL P2714H Color
+Profile, D65" (its profile is read and used). Switching the correction off to compare by eye got interrupted (Tom was
+dictating), so that comparison rests on the GPU-vs-CPU test for now.
+**Bloopers:** WPF quietly converts colours while decoding unless told not to (so the first round trip changed the
+pixels); the WebP codec reads the profile only after the file was closed (crash); WPF keeps the temporary profile file
+open after saving; and one test expected an 8-bit sRGB → Adobe RGB → sRGB round trip to be lossless, which the exact
+maths says it isn't (up to 12 levels in near-black channels: 16-bit, part two, is the cure).

@@ -407,15 +407,40 @@ cbuffer DisplayConstants : register(b0)
     uint   Nearest;       // 1 = crisp pixels (high zoom)
     uint   HasSel;        // 1 = draw marching ants along the selection edge
     uint   AntPhase;      // animates the ants
-    uint   DispPad;
+    uint   ColorManaged;  // 1 = convert the picture's colours to the monitor's (DispLut + DispMatrix)
     float4 Cursor;        // x, y (window pixels), radius (window pixels), visible
     float4 Workspace;     // colour around the canvas
     float4 CropRect;      // document rectangle kept by the crop tool (x0, y0, x1, y1); x1 < x0 = no crop shown
+    float4 DispMatrix[3]; // picture linear RGB → monitor linear RGB (rows; w unused)
 };
 
 Texture2DArray<float4> Composite : register(t0);
 Texture2DArray<float>  Sel       : register(t1);
+StructuredBuffer<float4> DispLut : register(t2);   // ColorTransform.GpuTables: 1024 decode entries, then 4096 encode
 SamplerState           Trilinear : register(s0);
+
+// Colour management for the display (mirror of BadPix.Core ColorTransform): the picture's tone curves to linear light,
+// the matrix to the monitor's primaries, the monitor's inverse curves (sampled on a cube-root scale).
+#define DEC_N 1024
+#define ENC_N 4096
+float DecodeC(uint ch, float v)
+{
+    float x = saturate(v) * (DEC_N - 1);
+    uint i = min((uint)x, DEC_N - 2);
+    return lerp(DispLut[i][ch], DispLut[i + 1][ch], x - i);
+}
+float EncodeC(uint ch, float y)
+{
+    float x = pow(saturate(y), 1.0 / 3.0) * (ENC_N - 1);
+    uint i = min((uint)x, ENC_N - 2);
+    return lerp(DispLut[DEC_N + i][ch], DispLut[DEC_N + i + 1][ch], x - i);
+}
+float3 ToMonitor(float3 c)
+{
+    float3 lin = float3(DecodeC(0, c.r), DecodeC(1, c.g), DecodeC(2, c.b));
+    float3 m = float3(dot(DispMatrix[0].xyz, lin), dot(DispMatrix[1].xyz, lin), dot(DispMatrix[2].xyz, lin));
+    return float3(EncodeC(0, m.r), EncodeC(1, m.g), EncodeC(2, m.b));
+}
 
 uint SliceOf(int2 p) { return ((uint)p.y / TILE) * TilesX + (uint)p.x / TILE; }
 
@@ -475,6 +500,7 @@ float4 PSDisplay(VSOut i) : SV_Target
             pm = float4(c.rgb * c.a, c.a);
         }
         rgb = pm.rgb + checker * (1 - pm.a);
+        if (ColorManaged != 0) rgb = ToMonitor(rgb);
     }
     // Crop tool: everything that will be cut away is dimmed.
     if (CropRect.z > CropRect.x && (doc.x < CropRect.x || doc.y < CropRect.y || doc.x >= CropRect.z || doc.y >= CropRect.w))

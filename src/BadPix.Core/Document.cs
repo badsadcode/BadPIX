@@ -113,8 +113,14 @@ public sealed class Document
     /// <summary>What is selected (null = nothing: tools then work on the whole canvas).</summary>
     public Selection? Selection { get; set; }
 
+    /// <summary>
+    /// The colour space the pixels are stored in (an opened photo keeps its own; new canvases are sRGB). The display
+    /// converts from it to the monitor, exports embed it. Undoable state (assign / convert).
+    /// </summary>
+    public ColorProfile Profile { get; set; } = ColorProfile.Srgb;
+
     public LayerStackState CaptureStack() =>
-        new(_layers.ToList(), AllLayers().Select(LayerState.Of).ToList(), ActiveLayer.Id, EditMask, Selection, Width, Height);
+        new(_layers.ToList(), AllLayers().Select(LayerState.Of).ToList(), ActiveLayer.Id, EditMask, Selection, Width, Height, Profile);
 
     public void RestoreStack(LayerStackState s)
     {
@@ -125,6 +131,7 @@ public sealed class Document
         _editMask = s.EditMask;
         Selection = s.Selection;
         if (s.Width > 0 && s.Height > 0) { Width = s.Width; Height = s.Height; }
+        if (s.Profile != null) Profile = s.Profile;
         ActiveLayerChanged?.Invoke();
     }
 

@@ -53,6 +53,13 @@ public partial class MainWindow
         c.Add("image.rotate180", "Rotate canvas 180°", "Image", null, CmdRotCanvas180);
         c.Add("image.flipH", "Flip canvas horizontally", "Image", null, CmdFlipCanvasH);
         c.Add("image.flipV", "Flip canvas vertically", "Image", null, CmdFlipCanvasV);
+        foreach (var p in ColorProfile.BuiltIn)
+        {
+            c.Add("image.convert." + ProfileId(p), "Convert to " + p.Name, "Image", null, () => ConvertProfile(p), isChecked: () => D.Profile.SameAs(p),
+                description: "Changes the numbers so the picture looks the same in " + p.Name);
+            c.Add("image.assign." + ProfileId(p), "Assign " + p.Name, "Image", null, () => Run(ProfileOps.Assign(D, p), $"The picture is already in {p.Name}."),
+                isChecked: () => D.Profile.SameAs(p), description: "Keeps the numbers and says they are " + p.Name + " (the picture looks different)");
+        }
 
         // ---- Select
         c.Add("select.all", "Select all", "Select", "Ctrl+A", CmdSelectAll);
@@ -92,6 +99,8 @@ public partial class MainWindow
         c.Add("view.rotateRight", "Rotate view right 15°", "View", "6", () => _canvas.RotateBy(15));
         c.Add("view.resetRotation", "Reset view rotation", "View", "5", () => _canvas.ResetRotation());
         c.Add("view.mirror", "Mirror view", "View", "Shift+M", () => _canvas.ToggleMirror(), isChecked: () => _canvas.View.Mirror);
+        c.Add("view.colorManage", "Colour-correct the screen", "View", null, () => _canvas.ColorManageDisplay = !_canvas.ColorManageDisplay,
+            isChecked: () => _canvas.ColorManageDisplay, description: "Converts the picture's colours to this monitor's colour profile (switch off to compare)");
 
         // ---- Window (panels and layout)
         foreach (var p in _dock.Panels)
@@ -157,17 +166,31 @@ public partial class MainWindow
     [
         new("_File", "file.new", "file.open", "file.save", "file.saveAs", "-", "file.export", "-", "file.exit"),
         new("_Edit", "edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.copyMerged", "edit.paste", "-", "edit.delete", "edit.fill", "-", "edit.transform"),
-        new("_Image", "image.cropToSelection", "image.canvasSize", "image.imageSize", "-", "image.rotateRight", "image.rotateLeft", "image.rotate180", "image.flipH", "image.flipV"),
+        new("_Image", "image.cropToSelection", "image.canvasSize", "image.imageSize", "-", "image.rotateRight", "image.rotateLeft", "image.rotate180", "image.flipH", "image.flipV", "-",
+            new MenuSpec("Convert to profile", [.. ColorProfile.BuiltIn.Select(p => (object)("image.convert." + ProfileId(p)))]),
+            new MenuSpec("Assign profile", [.. ColorProfile.BuiltIn.Select(p => (object)("image.assign." + ProfileId(p)))])),
         new("_Select", "select.all", "select.none", "select.invert", "-", "select.feather", "select.grow", "select.shrink", "-", "select.toMask"),
         new("_Layer", "layer.new", new MenuSpec("New adjustment layer", [.. Adjustment.Defaults.Select(a => (object)AdjustmentCommand(a))]),
             "layer.duplicate", "layer.delete", "-", "layer.newGroup", "layer.group", "layer.ungroup", "-",
             "layer.addMask", "layer.toggleMask", "layer.applyMask", "layer.deleteMask", "-", "layer.mergeDown", "layer.flatten", "-",
             "layer.moveUp", "layer.moveDown", "layer.selectAbove", "layer.selectBelow"),
-        new("_View", "view.fit", "view.actual", "view.zoomIn", "view.zoomOut", "-", "view.rotateLeft", "view.rotateRight", "view.resetRotation", "view.mirror"),
+        new("_View", "view.fit", "view.actual", "view.zoomIn", "view.zoomOut", "-", "view.rotateLeft", "view.rotateRight", "view.resetRotation", "view.mirror", "-", "view.colorManage"),
         new("_Window", [.. _dock.Panels.Select(p => (object)$"window.{p.Id}"), "-", "window.resetLayout", "-", "window.palette"]),
         new("_Pen", "pen.ink", "pen.wintab"),
         new("_Help", "help.shortcuts", "help.customise", "help.reload", "-", "help.about"),
     ];
+
+    private static string ProfileId(ColorProfile p) =>
+        p == ColorProfile.Srgb ? "srgb" : p == ColorProfile.DisplayP3 ? "displayP3" : p == ColorProfile.AdobeRgb ? "adobeRgb" : "other";
+
+    private void ConvertProfile(ColorProfile p)
+    {
+        if (D.Profile.SameAs(p)) { ShowNotice($"The picture is already in {p.Name}."); return; }
+        System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+        try { Run(ProfileOps.Convert(D, p)); }
+        finally { System.Windows.Input.Mouse.OverrideCursor = null; }
+        ShowNotice($"Converted to {p.Name}. Colours it can't show were moved to the nearest it can.");
+    }
 
     /// <summary>"adjust.levels", "adjust.hueSaturation"…: the same names project files use.</summary>
     private static string AdjustmentCommand(Adjustment a) => AdjustmentsPanel.IconOf(a);

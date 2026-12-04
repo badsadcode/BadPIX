@@ -71,6 +71,47 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     public event Action? LayersChanged;
     /// <summary>Something the user should know, e.g. why a stroke didn't start ("this layer is hidden").</summary>
     public event Action<string>? Notice;
+    /// <summary>The window moved to a monitor with another colour profile (or colour management was switched).</summary>
+    public event Action? DisplayChanged;
+
+    // ------------------------------------------------------------------ colour management for the screen
+
+    private nint _monitor = -1;
+    private ColorTransform? _displayTransform;
+
+    /// <summary>The colour profile of the monitor the canvas is on (sRGB when it has none).</summary>
+    public ColorProfile DisplayProfile { get; private set; } = ColorProfile.Srgb;
+
+    /// <summary>Convert the picture's colours to the monitor's (View menu). On by default.</summary>
+    public bool ColorManageDisplay
+    {
+        get => _colorManage;
+        set { _colorManage = value; _host.Invalidate(); DisplayChanged?.Invoke(); }
+    }
+    private bool _colorManage = true;
+
+    /// <summary>Looks up the monitor and its profile again: call when the window may have moved to another monitor.</summary>
+    public void CheckDisplay(bool force = false)
+    {
+        if (_host.Handle == 0) return;
+        var info = DisplayProfiles.ForWindow(_host.Handle);
+        if (!force && info.Monitor == _monitor && info.Profile.SameAs(DisplayProfile)) return;
+        _monitor = info.Monitor;
+        DisplayProfile = info.Profile;
+        if (info.Problem != null) Notice?.Invoke(info.Problem);
+        _host.Invalidate();
+        DisplayChanged?.Invoke();
+    }
+
+    /// <summary>Picture → monitor, rebuilt when either side changes; null when nothing needs converting.</summary>
+    private ColorTransform? DisplayTransform()
+    {
+        if (!_colorManage) return null;
+        var t = _displayTransform;
+        if (t == null || !ReferenceEquals(t.From, Document.Profile) || !ReferenceEquals(t.To, DisplayProfile))
+            _displayTransform = t = new ColorTransform(Document.Profile, DisplayProfile);
+        return t.IsIdentity ? null : t;
+    }
 
     public void SetDocument(Document doc)
     {
@@ -401,7 +442,7 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
         var (outlines, closed) = SelectionOutlines();
         if (TransformOutlines() is { } t) { outlines = t; closed = true; }
         _gpu?.Render(target, new DisplayState(View, width, height, cursor, radius, (0.12f, 0.115f, 0.14f), _antPhase, outlines, closed, CropOverlay(),
-            HoverOutline()));
+            HoverOutline(), DisplayTransform()));
     }
 
     public void Dispose()

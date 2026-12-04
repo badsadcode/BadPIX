@@ -592,3 +592,24 @@ currentColor). The `Icon` element draws one in the inherited text colour (`TextE
 set their own Foreground (Windows' default styles would make it black). A command's icon is the file named after its
 id; tools use `tool.<id>`. Cursors (`Icons/cursors`, white with a black outline, hotspot in `data-hotspot-x/y`) are
 rendered to Windows cursors at start-up (`CursorFactory`) and handed to the canvas (`CanvasHost.SetCursor`).
+
+## Implementation status (increment 4a: colour profiles, 2026-12-04)
+
+`Core/ColorProfiles.cs`: `ColorProfile` (RGB matrix-and-curves ICC profiles: per-channel `ToneCurve` — gamma, table,
+or parametric types 0–4 — then a 3×3 matrix to XYZ D50), an ICC reader and a v2 writer (built-ins: sRGB, Display P3,
+Adobe RGB, derived from primaries with Bradford adaptation and rounded to s15Fixed16 like a file), and
+`ColorTransform` (relative colorimetric, clipping). Inverse curves are tables sampled on a cube-root scale of linear
+light (4096 entries), so steep dark ends stay accurate; the 8-bit path decodes through an exact 256-entry table.
+
+Documents keep the profile they were opened with (`Document.Profile`, undoable via `LayerStackState`; `ProfileOps`
+converts or assigns). WIC decoding uses `IgnoreColorProfile` — without it WPF converts silently — and reads the colour
+context while the file is open (WebP reads it lazily); profiles we can't read are converted to sRGB by Windows
+(`ColorConvertedBitmap`). Exports embed non-sRGB profiles through WPF colour contexts (PNG, JPEG, TIFF); BMP gets
+converted pixels. `.badpix` format 4 stores `profile.icc`. Clipboard images from other programs are taken as sRGB.
+
+Display: `DisplayProfiles.ForWindow` asks Windows for the monitor's profile (MonitorFromWindow → GetICMProfile), checked
+when the window moves, resizes or activates. The display shader converts the composite after mixing the checkerboard
+(decode table, matrix, cube-root encode table in one structured buffer at t2) — compared with the CPU in
+`DisplayColorTests`. Overlays (ants, brush ring, outlines) are not converted. Not yet: 16-bit (4b), soft-proofing,
+look-up-table monitor profiles (they fall back to sRGB with a notice), colour management of the WPF panels (the colour
+picker shows document values unconverted).

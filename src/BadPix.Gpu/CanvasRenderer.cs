@@ -118,8 +118,9 @@ internal struct DisplayCB
     public float M11, M12, M21, M22;
     public float M31, M32, Zoom, Lod;
     public uint TilesX, TilesY; public int DocW, DocH;
-    public uint Nearest, HasSel, AntPhase, Pad2;
+    public uint Nearest, HasSel, AntPhase, ColorManaged;
     public float CursorX, CursorY, CursorRadius, CursorVisible;
     public float WorkR, WorkG, WorkB, WorkA;
     public float CropX0, CropY0, CropX1, CropY1;
+    public float C00, C01, C02, C0w, C10, C11, C12, C1w, C20, C21, C22, C2w;   // picture → monitor matrix (linear light)
 }

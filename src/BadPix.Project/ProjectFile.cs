@@ -23,9 +23,12 @@ public sealed class ProjectSnapshot
     /// <summary>Id of the active layer or group.</summary>
     public required Guid ActiveId { get; init; }
 
+    /// <summary>The colour space of the pixels.</summary>
+    public ColorProfile Profile { get; init; } = ColorProfile.Srgb;
+
     public static ProjectSnapshot Of(Document doc) => new()
     {
-        Id = doc.Id, Width = doc.Width, Height = doc.Height, ActiveId = doc.ActiveLayer.Id,
+        Id = doc.Id, Width = doc.Width, Height = doc.Height, ActiveId = doc.ActiveLayer.Id, Profile = doc.Profile,
         Layers = doc.Layers.Select(LayerSnapshot.Of).ToList(),
     };
 }
@@ -47,6 +50,7 @@ public sealed record LayerSnapshot(Guid Id, string Name, bool IsGroup, bool Visi
 ///                            (adjustment layers have no tiles: their settings are stored inline, "adjustment")
 ///   tiles/&lt;layer-id&gt;.bin     "BPXT" header, then each non-empty tile: x, y, length, zlib-compressed BGRA8 pixels
 ///   masks/&lt;layer-id&gt;.bin     the same for masks (grey in R=G=B; missing tiles are white)
+///   profile.icc              the colour profile of the pixels, when it isn't sRGB ("colorProfile" in document.json)
 ///   preview/merged.png       flattened preview (at most 2048 px), preview/thumb.png (256 px)
 ///
 /// Saving is atomic: a temporary file is written, read back and checked, then swapped in, keeping backups.
@@ -57,8 +61,9 @@ public static class ProjectFile
     public const string Extension = ".badpix";
     public const string MimeType = "application/x-badpix";
     /// <summary>1: flat list of raster layers. 2: groups (nested "children") and masks. 3: adjustment layers, and tiles
-    /// beyond the canvas edge (negative or past the size, within <see cref="Document.Reach"/>).</summary>
-    public const int FormatVersion = 3;
+    /// beyond the canvas edge (negative or past the size, within <see cref="Document.Reach"/>). 4: a colour profile
+    /// (older versions would show the colours wrong, so they must refuse).</summary>
+    public const int FormatVersion = 4;
     public const int BackupCount = 2;
     public const int MaxLayers = 1000;
     private static readonly byte[] TileMagic = "BPXT"u8.ToArray();
@@ -162,6 +167,12 @@ public static class ProjectFile
             ["id"] = snap.Id.ToString("N"), ["width"] = snap.Width, ["height"] = snap.Height,
             ["depth"] = "u8", ["tileSize"] = Tile.Size, ["activeId"] = snap.ActiveId.ToString("N"), ["layers"] = layers,
         };
+        if (!snap.Profile.IsSrgb)
+        {
+            doc["colorProfile"] = new JsonObject { ["file"] = "profile.icc", ["name"] = snap.Profile.Name };
+            using var ps = zip.CreateEntry("profile.icc", CompressionLevel.Optimal).Open();
+            ps.Write(snap.Profile.IccBytes);
+        }
         using (var s = zip.CreateEntry("document.json", CompressionLevel.Optimal).Open())
         using (var w = new Utf8JsonWriter(s, new JsonWriterOptions { Indented = true }))
             doc.WriteTo(w);
@@ -226,6 +237,17 @@ public static class ProjectFile
         if ((json["depth"]?.GetValue<string>() ?? "u8") != "u8") throw new InvalidDataException("Unsupported colour depth.");
 
         var doc = new Document(width, height) { Id = Guid.TryParse(json["id"]?.GetValue<string>(), out var id) ? id : Guid.NewGuid() };
+        if (json["colorProfile"] is JsonObject cp)
+        {
+            string file = cp["file"]?.GetValue<string>() ?? throw new InvalidDataException("The colour profile names no file.");
+            var entry = zip.GetEntry(file) ?? throw new InvalidDataException($"The colour profile '{file}' is missing from the project.");
+            if (entry.Length > 4 << 20) throw new InvalidDataException("The colour profile is unreasonably large.");
+            using var ps = entry.Open();
+            var bytes = new MemoryStream();
+            ps.CopyTo(bytes);
+            try { doc.Profile = ColorProfile.Parse(bytes.ToArray()); }
+            catch (NotSupportedException ex) { throw new InvalidDataException("The project's colour profile can't be read: " + ex.Message); }
+        }
         var layers = json["layers"]?.AsArray() ?? throw new InvalidDataException("document.json lists no layers.");
         int total = 0;
         Layer ReadNode(JsonNode node, int depth)

@@ -20,7 +20,8 @@ public readonly record struct DisplayState(
     IReadOnlyList<IReadOnlyList<Vector2>>? Outlines = null,
     bool CloseOutlines = true,
     (float X0, float Y0, float X1, float Y1)? Crop = null,
-    IReadOnlyList<Vector2>? Highlight = null);
+    IReadOnlyList<Vector2>? Highlight = null,
+    ColorTransform? Color = null);
 
 /// <summary>The GPU has no room for more layer tiles (see <see cref="DocumentGpu.MaxSlots"/>).</summary>
 public sealed class GpuTileBudgetException(string message) : Exception(message);
@@ -74,6 +75,12 @@ public sealed class DocumentGpu : IDisposable
     private readonly ID3D11Texture2D _sel;
     private readonly ID3D11ShaderResourceView _selSrv;
     private Selection? _selShown;
+
+    // display colour management: the picture → monitor tables (uploaded when the transform changes)
+    private ID3D11Buffer? _dispLut;
+    private ID3D11ShaderResourceView? _dispLutSrv;
+    private ColorTransform? _dispLutFor;
+    private float[] _dispMatrix = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
     // overlay outlines
     private ID3D11Buffer? _lineVb;
@@ -655,6 +662,7 @@ public sealed class DocumentGpu : IDisposable
     public void Render(ID3D11RenderTargetView target, in DisplayState s)
     {
         FlushComposite();
+        bool managed = s.Color is { IsIdentity: false } color && UploadDisplayColor(color);
         var inv = s.View.ScreenToDoc;
         double zoom = s.View.Zoom;
         var cb = new DisplayCB
@@ -666,6 +674,10 @@ public sealed class DocumentGpu : IDisposable
             CursorX = s.Cursor?.X ?? 0, CursorY = s.Cursor?.Y ?? 0, CursorRadius = s.CursorRadius, CursorVisible = s.Cursor != null ? 1 : 0,
             WorkR = s.Workspace.R, WorkG = s.Workspace.G, WorkB = s.Workspace.B, WorkA = 1,
             CropX0 = s.Crop?.X0 ?? 0, CropY0 = s.Crop?.Y0 ?? 0, CropX1 = s.Crop?.X1 ?? -1, CropY1 = s.Crop?.Y1 ?? -1,
+            ColorManaged = managed ? 1u : 0u,
+            C00 = _dispMatrix[0], C01 = _dispMatrix[1], C02 = _dispMatrix[2],
+            C10 = _dispMatrix[3], C11 = _dispMatrix[4], C12 = _dispMatrix[5],
+            C20 = _dispMatrix[6], C21 = _dispMatrix[7], C22 = _dispMatrix[8],
         };
         Ctx.UpdateSubresource(in cb, _r.DisplayConstants);
         Ctx.OMSetRenderTargets(target);
@@ -679,12 +691,32 @@ public sealed class DocumentGpu : IDisposable
         Ctx.PSSetSampler(0, _r.Trilinear);
         Ctx.PSSetShaderResource(0, _compositeSrv);
         Ctx.PSSetShaderResource(1, _selSrv);
+        Ctx.PSSetShaderResource(2, managed ? _dispLutSrv! : null!);
         Ctx.Draw(3, 0);
         Ctx.PSSetShaderResource(0, null!);
         Ctx.PSSetShaderResource(1, null!);
+        Ctx.PSSetShaderResource(2, null!);
         if (s.Highlight is { Count: > 1 } hl) DrawOutlines([hl], true, s.Width, s.Height, 0, HighlightColor);
         if (s.Outlines is { Count: > 0 } outlines) DrawOutlines(outlines, s.CloseOutlines, s.Width, s.Height, s.AntPhase);
         Ctx.OMSetRenderTargets((ID3D11RenderTargetView)null!);
+    }
+
+    /// <summary>Puts the display transform's tables on the GPU (once per transform). True when there is one to use.</summary>
+    private unsafe bool UploadDisplayColor(ColorTransform t)
+    {
+        if (ReferenceEquals(t, _dispLutFor)) return _dispLutSrv != null;
+        var (table, matrix) = t.GpuTables();
+        int entries = table.Length / 4;
+        if (_dispLut == null)
+        {
+            _dispLut = Device.CreateBuffer(new BufferDescription((uint)(entries * 16), BindFlags.ShaderResource, ResourceUsage.Default,
+                CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16));
+            _dispLutSrv = Device.CreateShaderResourceView(_dispLut);
+        }
+        fixed (float* p = table) Ctx.UpdateSubresource(_dispLut, 0, null, (nint)p, 0, 0);
+        _dispMatrix = matrix;
+        _dispLutFor = t;
+        return true;
     }
 
     /// <summary>The outline of the layer the move tool would pick (BadPIX red).</summary>
@@ -736,6 +768,7 @@ public sealed class DocumentGpu : IDisposable
         foreach (var p in _pages) { foreach (var v in p.Rtv) v?.Dispose(); p.Srv.Dispose(); p.Tex.Dispose(); }
         _staging?.Dispose();
         _indirectSrv?.Dispose(); _indirect?.Dispose(); _opsSrv?.Dispose(); _ops?.Dispose(); _tileListSrv?.Dispose(); _tileList?.Dispose(); _lutsSrv?.Dispose(); _luts?.Dispose();
+        _dispLutSrv?.Dispose(); _dispLut?.Dispose();
         _maskUav.Dispose(); _maskSrv.Dispose(); _mask.Dispose();
         _compositeUav.Dispose(); _compositeSrv.Dispose(); _composite.Dispose();
         _scratchSrv.Dispose(); _scratch.Dispose();

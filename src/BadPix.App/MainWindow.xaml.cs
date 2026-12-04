@@ -48,7 +48,8 @@ public partial class MainWindow : Window
         _host = new CanvasHost(_renderer);
         Icons.CursorFactory.Install();
         _canvas = new CanvasController(_host, _renderer, Document.CreateBlank(2560, 1440, (255, 255, 255)));
-        StatusGpu.Text = _gpu.IsSoftware ? $"⚠ {_gpu.Description}: {reason}" : _gpu.Description;
+        _gpuText = _gpu.IsSoftware ? $"⚠ {_gpu.Description}: {reason}" : _gpu.Description;
+        StatusGpu.Text = _gpuText;
 
         // Panels and the dock host around the canvas.
         _dock = new DockHost(this, new Border { Background = new SolidColorBrush(Color.FromRgb(0x1F, 0x1D, 0x24)), Child = _host }, PanelDefs(),
@@ -67,6 +68,12 @@ public partial class MainWindow : Window
         _canvas.PointerMoved += UpdateStatus;
         _canvas.DocumentEdited += OnDocumentEdited;
         _canvas.Notice += ShowNotice;
+        _canvas.DisplayChanged += UpdateDisplayStatus;
+        // The monitor (and its colour profile) can change whenever the window moves or comes back.
+        LocationChanged += (_, _) => _canvas.CheckDisplay();
+        SizeChanged += (_, _) => _canvas.CheckDisplay();
+        StateChanged += (_, _) => _canvas.CheckDisplay();
+        Activated += (_, _) => _canvas.CheckDisplay();
         _canvas.LayersChanged += OnDocumentEdited;
         _layers.Attach(_canvas);
         _layers.Notice += ShowNotice;
@@ -114,6 +121,7 @@ public partial class MainWindow : Window
             OfferRecovery();
             if (openPath != null && !_recovering) OpenFile(openPath);
             OnDocumentEdited();
+            _canvas.CheckDisplay(force: true);
         };
     }
 
@@ -360,6 +368,19 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------------ status & diagnostics
 
+    private string _gpuText = "";
+
+    /// <summary>GPU and screen colour in the status bar (right).</summary>
+    private void UpdateDisplayStatus()
+    {
+        var p = _canvas.DisplayProfile;
+        string screen = !_canvas.ColorManageDisplay ? "screen colours: not corrected" : p.IsSrgb ? "screen: sRGB" : "screen: " + p.Name;
+        StatusGpu.Text = $"{_gpuText} · {screen}";
+        StatusGpu.ToolTip = _canvas.ColorManageDisplay
+            ? $"The picture's colours are converted to this monitor's colour profile ({p.Name}). View › Colour-correct the screen switches it off."
+            : "Colours are sent to the monitor as stored. View › Colour-correct the screen switches correction on.";
+    }
+
     private void OnDocumentEdited()
     {
         var doc = _canvas.Document;
@@ -367,7 +388,7 @@ public partial class MainWindow : Window
         Title = $"{(dirty ? "● " : "")}{doc.Title} — BadPIX";   // still used by the taskbar and Alt+Tab
         TitleText.Text = $"{(dirty ? "● " : "")}{doc.Title}";
         int layerCount = doc.AllLayers().Count(l => !l.IsGroup);   // pixel and adjustment layers (groups are folders)
-        StatusDoc.Text = $"{doc.Width} × {doc.Height} px · 8-bit RGBA · {layerCount} layer{(layerCount == 1 ? "" : "s")}" +
+        StatusDoc.Text = $"{doc.Width} × {doc.Height} px · 8-bit RGBA · {(doc.Profile.IsSrgb ? "sRGB" : doc.Profile.Name)} · {layerCount} layer{(layerCount == 1 ? "" : "s")}" +
                          (doc.EditMask ? $" · painting the mask of \"{doc.ActiveLayer.Name}\"" : "");
         if (_canvas.Brush.Color is var c) _picker.AddRecent(Color.FromRgb(c.R, c.G, c.B));
         CommandUi.RefreshToolbar(CommandBar);

@@ -270,3 +270,40 @@ public static class TransformOps
         doc.ActiveLayer = f.Source;
     }
 }
+
+/// <summary>Colour profile changes, as undoable steps (Image › Colour profile).</summary>
+public static class ProfileOps
+{
+    /// <summary>
+    /// Converts every layer's pixels to <paramref name="target"/> so the picture looks the same, and makes it the
+    /// document's profile. Masks are greys, not colours: untouched. Null when nothing would change.
+    /// </summary>
+    public static HistoryStep? Convert(Document doc, ColorProfile target)
+    {
+        if (ReferenceEquals(doc.Profile, target)) return null;
+        var before = doc.CaptureStack();
+        var t = new ColorTransform(doc.Profile, target);
+        var changes = new List<TileChange>();
+        if (!t.IsIdentity)
+            foreach (var l in doc.AllLayers().Where(l => l.HasPixels))
+                foreach (var (k, tile) in l.Tiles.Tiles.ToList())
+                {
+                    l.Tiles.Set(k, t.ApplyTile(tile));
+                    changes.Add(new TileChange(l, k, tile, l.Tiles.Get(k)));
+                }
+        doc.Profile = target;
+        return new HistoryStep("Convert to " + target.Name, changes, before, doc.CaptureStack());
+    }
+
+    /// <summary>
+    /// Says the pixels are in <paramref name="target"/> without changing them: the picture looks different. For files
+    /// that were saved without (or with the wrong) profile.
+    /// </summary>
+    public static HistoryStep? Assign(Document doc, ColorProfile target)
+    {
+        if (ReferenceEquals(doc.Profile, target)) return null;
+        var before = doc.CaptureStack();
+        doc.Profile = target;
+        return new HistoryStep("Assign " + target.Name, stackBefore: before, stackAfter: doc.CaptureStack());
+    }
+}

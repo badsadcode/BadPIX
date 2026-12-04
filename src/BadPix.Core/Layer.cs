@@ -102,11 +102,11 @@ public sealed class Layer
 /// exactly as they were.
 /// </summary>
 public sealed record LayerStackState(IReadOnlyList<Layer> Root, IReadOnlyList<LayerState> Nodes, Guid ActiveId, bool EditMask,
-    Selection? Selection = null, int Width = 0, int Height = 0)
+    Selection? Selection = null, int Width = 0, int Height = 0, ColorProfile? Profile = null)
 {
     public bool SameAs(LayerStackState o) =>
         Root.SequenceEqual(o.Root) && Nodes.Count == o.Nodes.Count && Nodes.Zip(o.Nodes).All(p => p.First.SameAs(p.Second)) &&
-        Selection == o.Selection && Width == o.Width && Height == o.Height;
+        Selection == o.Selection && Width == o.Width && Height == o.Height && ReferenceEquals(Profile, o.Profile);
 }
 
 public sealed record LayerState(Layer Layer, string Name, bool Visible, float Opacity, BlendMode Blend, bool LockPixels, bool LockAlpha,

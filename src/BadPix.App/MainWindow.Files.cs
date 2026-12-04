@@ -190,7 +190,7 @@ public partial class MainWindow
         if (dlg.ShowDialog(this) != true) return;
         try
         {
-            ImageFiles.Export(doc.Width, doc.Height, _canvas.ReadComposite(), dlg.FileName);
+            ImageFiles.Export(doc.Width, doc.Height, _canvas.ReadComposite(), dlg.FileName, profile: doc.Profile);
             doc.ImagePath = dlg.FileName;
             StatusMessage.Text = $"Exported {Path.GetFileName(dlg.FileName)}" +
                 (Path.GetExtension(dlg.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" or ".bmp" ? " (flattened on white: this format has no transparency)" : "") +

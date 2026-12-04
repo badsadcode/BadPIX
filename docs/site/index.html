@@ -340,7 +340,7 @@
       <div class="stop reveal"><div class="dot">1</div><h3>The canvas</h3><p>Open a picture, paint on it with pressure, zoom, undo.</p><span class="st">First version works</span></div>
       <div class="stop reveal"><div class="dot">2</div><h3>Layers</h3><p>Stack things, hide things, save your work.</p><span class="st">First version works</span></div>
       <div class="stop reveal"><div class="dot">3</div><h3>Cut &amp; tweak</h3><p>Cut out, move, rotate, adjust colours.</p><span class="st">First version works</span></div>
-      <div class="stop next reveal"><span class="here">you are here ↓</span><div class="dot">4</div><h3>True colours</h3><p>The same colours on every screen and in every export.</p><span class="st">Next up</span></div>
+      <div class="stop next reveal"><span class="here">you are here ↓</span><div class="dot">4</div><h3>True colours</h3><p>The same colours on every screen and in every export.</p><span class="st">Profiles work · 16-bit next</span></div>
       <div class="stop reveal"><div class="dot">5</div><h3>Everything else</h3><p>Photo magic, fancy brushes, text, game art, the phone app.</p><span class="st">Growing</span></div>
     </div>
     <p class="honest reveal">Want to watch it happen? <a href="https://github.com/badsadcode/BadPIX">Star the project on GitHub</a>. Every real step lands there, screenshots included.</p>
@@ -484,6 +484,19 @@
           <h3>Our own icons</h3>
           <p>Until now BadPIX borrowed its icons from a Windows font, which is why the lasso was literally a curly-loop character. Sage wrote a brief, Codex drew 85 icons and 4 mouse cursors, and now every button, menu and tool has a proper icon in one matching style. Tools with several modes (rectangle or ellipse, lasso or polygon) now share one button: press and hold it to pick the mode, like in Affinity and Photoshop.</p>
           <div class="blooper"><b>Blooper:</b> the new tool icons first didn't appear at all, then came out almost black on a black background (Tom: "black icons are barely visible"), and undo and redo stayed invisible because they were still asking for their old font character. Third time lucky.</div>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#13</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>True colours, and meet Nerah</h3>
+          <p>First, a new face: <b>Nerah</b>, the Bad Ideas Works character. She's a storyteller who wanders between universes, she'll star in all our games, and from now on her pictures are how we test BadPIX. She seems to be taking it well.</p>
+          <p>Then the colours. Photos often carry a little note saying which colours they mean ("this red is the very red red of an iPhone screen"), and every monitor shows colours a bit differently. BadPIX now reads that note, keeps it with your picture, puts it back into what you export, and asks Windows how <i>your</i> monitor sees colour, so the graphics card can correct for it. Drag the window to another screen and it adjusts.</p>
+          <div class="shots">
+            <figure class="app"><img src="img/devlog/nerah-colour.webp" alt="BadPIX showing a close-up of Nerah, a woman in a dark hood with a glowing red cybernetic eye; the status bar says sRGB on the left and screen: DELL P2714H Color Profile on the right" loading="lazy"><figcaption>Nerah on the DELL monitor. Bottom right: BadPIX found the monitor's colour profile and corrects for it.</figcaption></figure>
+          </div>
+          <div class="blooper"><b>Blooper:</b> Windows quietly "helped" by converting colours while opening files, the WebP decoder tried to read a file after we'd closed it, and one test believed you can squeeze colours into a bigger box and back without losing any. You can't, not with 256 steps per colour. Which is exactly why part two is 16-bit.</div>
         </div>
       </div>
     </div>
