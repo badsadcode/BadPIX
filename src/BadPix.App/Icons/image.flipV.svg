@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <!-- image.flipH with x and y swapped, so the two flips match exactly -->
   <path d="M3.5 12h3m4 0h3m4 0h3M6.5 8.5l11-5v5Z"/>
   <path d="M6.5 15.5l11 5v-5Z" fill="currentColor" stroke="none"/>
 </svg>

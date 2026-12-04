@@ -17,6 +17,7 @@ public static class CursorFactory
         Use(CanvasCursor.Rotate, "cursor.rotate");
         Use(CanvasCursor.Pick, "cursor.pick");
         Use(CanvasCursor.Move, "cursor.move");
+        Use(CanvasCursor.Crop, "cursor.crop");
     }
 
     private static void Use(CanvasCursor which, string id)

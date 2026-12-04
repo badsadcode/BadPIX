@@ -40,4 +40,19 @@ public static class ToolList
     ];
 
     public static ToolDef For(CanvasTool t) => All.First(d => d.Tool == t);
+
+    /// <summary>
+    /// The buttons of the tool column, in order: a lone tool, or a family (tools sharing a key) that shares one button,
+    /// like other painting apps: it shows the member used last, and pressing and holding it lists the others.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<ToolDef>> Slots()
+    {
+        var slots = new List<List<ToolDef>>();
+        foreach (var t in All)
+        {
+            var family = t.Key == null ? null : slots.FirstOrDefault(s => s[0].Key == t.Key);
+            if (family != null) family.Add(t); else slots.Add([t]);
+        }
+        return slots;
+    }
 }

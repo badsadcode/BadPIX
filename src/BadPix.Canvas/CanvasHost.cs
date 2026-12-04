@@ -284,7 +284,7 @@ public sealed class CanvasHost : HwndHost
         CanvasCursor.SizeNWSE => Native.LoadCursor(0, Native.IDC_SIZENWSE),
         CanvasCursor.SizeNESW => Native.LoadCursor(0, Native.IDC_SIZENESW),
         CanvasCursor.Rotate => Native.LoadCursor(0, Native.IDC_SIZEALL),   // until the app hands us its own
-        CanvasCursor.Pick => Native.LoadCursor(0, Native.IDC_CROSS),
+        CanvasCursor.Pick or CanvasCursor.Crop => Native.LoadCursor(0, Native.IDC_CROSS),
         _ => Native.LoadCursor(0, Native.IDC_ARROW),
     };
 
@@ -442,4 +442,4 @@ public sealed class CanvasHost : HwndHost
     }
 }
 
-public enum CanvasCursor { Arrow, None, Cross, Move, Hand, SizeWE, SizeNS, SizeNWSE, SizeNESW, Rotate, Pick }
+public enum CanvasCursor { Arrow, None, Cross, Move, Hand, SizeWE, SizeNS, SizeNWSE, SizeNESW, Rotate, Pick, Crop }

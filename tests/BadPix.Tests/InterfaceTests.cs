@@ -78,6 +78,16 @@ public class InterfaceTests
         Assert.Equal(["L", "M"], shared);
     }
 
+    [Fact]
+    public void Tool_families_share_one_button_in_list_order()
+    {
+        var slots = ToolList.Slots();
+        Assert.Equal(ToolList.All.Count, slots.Sum(s => s.Count));                       // every tool exactly once
+        Assert.Equal(["rect", "ellipse"], slots.Single(s => s[0].Id == "rect").Select(t => t.Id));
+        Assert.Equal(["lasso", "polygon"], slots.Single(s => s[0].Id == "lasso").Select(t => t.Id));
+        Assert.All(slots.Where(s => s.Count == 1), s => Assert.True(s[0].Key == null || ToolList.All.Count(t => t.Key == s[0].Key) == 1));
+    }
+
     private static readonly string[] Panels = ["colour", "layers", "pen"];
 
     private static (DockZone, bool) Home(string id) => (DockZone.Right, true);

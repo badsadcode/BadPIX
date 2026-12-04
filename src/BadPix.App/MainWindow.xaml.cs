@@ -160,23 +160,74 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------------ tools
 
-    /// <summary>The tool column, built from <see cref="ToolList"/>.</summary>
+    /// <summary>The tool column, built from <see cref="ToolList"/>: one button per tool, or per family (<see cref="ToolList.Slots"/>).</summary>
     private void BuildTools()
     {
         ToolsColumn.Children.Clear();
-        foreach (var def in ToolList.All)
+        _toolButtons.Clear();
+        _slotOf.Clear();
+        foreach (var slot in ToolList.Slots())
         {
-            if (def.GroupStart) ToolsColumn.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("BorderBrush"), Margin = new Thickness(4, 4, 4, 10) });
-            var key = _commands.Contains("tool." + def.Id) ? _commands["tool." + def.Id].GestureText : "";
-            var b = new RadioButton
-            {
-                Style = (Style)FindResource("ToolButton"), Content = new Icons.Icon(def.Icon, 20), GroupName = "Tools",
-                ToolTip = key.Length > 0 ? $"{def.Name} ({key})\n{def.Hint}" : $"{def.Name}\n{def.Hint}",
-            };
-            b.Checked += (_, _) => SetTool(def.Tool);
-            _toolButtons[def.Tool] = b;
+            if (slot[0].GroupStart) ToolsColumn.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("BorderBrush"), Margin = new Thickness(4, 4, 4, 10) });
+            var icon = new Icons.Icon(slot[0].Icon, 20);
+            var face = new Grid { Width = 40, Height = 40 };
+            face.Children.Add(new Border { Child = icon, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            if (slot.Count > 1)   // the little corner mark: "there's more here"
+                face.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = Geometry.Parse("M0,5 L5,5 L5,0 Z"), Fill = (Brush)FindResource("TextFaint"),
+                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 5, 5),
+                });
+            var b = new RadioButton { Style = (Style)FindResource("ToolButton"), Content = face, GroupName = "Tools" };
+            var state = new ToolSlot(slot, icon, b) { Shown = slot[0] };
+            foreach (var t in slot) { _toolButtons[t.Tool] = b; _slotOf[t.Tool] = state; }
+            ShowInSlot(state, slot[0]);
+            b.Checked += (_, _) => SetTool(state.Shown.Tool);
+            if (slot.Count > 1) WireFamilyMenu(state);
             ToolsColumn.Children.Add(b);
         }
+    }
+
+    private sealed class ToolSlot(IReadOnlyList<ToolDef> members, Icons.Icon icon, RadioButton button)
+    {
+        public IReadOnlyList<ToolDef> Members { get; } = members;
+        public Icons.Icon Icon { get; } = icon;
+        public RadioButton Button { get; } = button;
+        public required ToolDef Shown { get; set; }
+    }
+
+    private readonly Dictionary<CanvasTool, ToolSlot> _slotOf = [];
+
+    private void ShowInSlot(ToolSlot s, ToolDef t)
+    {
+        s.Shown = t;
+        s.Icon.Id = t.Icon;
+        var key = _commands.Contains("tool." + t.Id) && _commands["tool." + t.Id].GestureText is { Length: > 0 } g ? g : t.Key ?? "";
+        s.Button.ToolTip = (key.Length > 0 ? $"{t.Name} ({key})" : t.Name) + "\n" + t.Hint +
+            (s.Members.Count > 1 ? $"\nPress and hold (or right-click) for {string.Join(", ", s.Members.Where(m => m != t).Select(m => m.Name.ToLowerInvariant()))}" : "");
+    }
+
+    /// <summary>Press and hold (or right-click) a family's button: a menu of its tools.</summary>
+    private void WireFamilyMenu(ToolSlot s)
+    {
+        var hold = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        void Open()
+        {
+            hold.Stop();
+            var menu = new ContextMenu { PlacementTarget = s.Button, Placement = System.Windows.Controls.Primitives.PlacementMode.Right };
+            foreach (var t in s.Members)
+            {
+                var mi = new MenuItem { Header = t.Name, InputGestureText = t.Key ?? "", Icon = new Icons.Icon(t.Icon, 16), FontWeight = t == s.Shown ? FontWeights.SemiBold : FontWeights.Normal };
+                mi.Click += (_, _) => SetTool(t.Tool);
+                menu.Items.Add(mi);
+            }
+            menu.IsOpen = true;
+        }
+        hold.Tick += (_, _) => { Open(); s.Button.ReleaseMouseCapture(); };
+        s.Button.PreviewMouseLeftButtonDown += (_, _) => hold.Start();
+        s.Button.PreviewMouseLeftButtonUp += (_, _) => hold.Stop();
+        s.Button.MouseLeave += (_, _) => hold.Stop();
+        s.Button.PreviewMouseRightButtonUp += (_, e) => { Open(); e.Handled = true; };
     }
 
     /// <summary>Switches tool: the button, the canvas and the options bar follow.</summary>
@@ -186,6 +237,7 @@ public partial class MainWindow : Window
         _canvas.CancelSelectionDrag();
         _canvas.CancelCrop();
         _canvas.Tool = tool;
+        if (_slotOf.TryGetValue(tool, out var slot) && slot.Shown != def) ShowInSlot(slot, def);   // a family's button shows the tool in use
         if (_toolButtons.TryGetValue(tool, out var b) && b.IsChecked != true) b.IsChecked = true;
         ToolName.Text = def.Name;
         BrushOptions.Visibility = def.Options == ToolOptions.Brush ? Visibility.Visible : Visibility.Collapsed;

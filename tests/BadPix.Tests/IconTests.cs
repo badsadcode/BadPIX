@@ -20,7 +20,7 @@ public class IconTests
             Assert.True(box.Left >= -0.5 && box.Top >= -0.5 && box.Right <= 24.5 && box.Bottom <= 24.5, $"{id}: drawn outside the grid ({box})");
             Assert.True(box.Width > 4 || box.Height > 4, $"{id}: suspiciously small ({box})");
         }
-        foreach (var c in new[] { "cursor.move", "cursor.pick", "cursor.rotate" })
+        foreach (var c in new[] { "cursor.move", "cursor.pick", "cursor.rotate", "cursor.crop" })
             Assert.NotNull(IconLibrary.Cursor(c)?.Hotspot);
     }
 
