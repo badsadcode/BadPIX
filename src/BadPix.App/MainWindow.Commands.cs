@@ -23,25 +23,25 @@ public partial class MainWindow
         bool NoTransform() => !_canvas.TransformActive;
 
         // ---- File
-        c.Add("file.new", "New…", "File", "Ctrl+N", CmdNew, icon: "");
-        c.Add("file.open", "Open…", "File", "Ctrl+O", CmdOpen, icon: "");
-        c.Add("file.save", "Save", "File", "Ctrl+S", CmdSave, icon: "");
+        c.Add("file.new", "New…", "File", "Ctrl+N", CmdNew);
+        c.Add("file.open", "Open…", "File", "Ctrl+O", CmdOpen);
+        c.Add("file.save", "Save", "File", "Ctrl+S", CmdSave);
         c.Add("file.saveAs", "Save as…", "File", "Ctrl+Shift+S", CmdSaveAs);
-        c.Add("file.export", "Export image…", "File", "Ctrl+Shift+E", CmdExport, icon: "", description: "A flat PNG / JPEG / TIFF / BMP (the project keeps the layers)");
+        c.Add("file.export", "Export image…", "File", "Ctrl+Shift+E", CmdExport, description: "A flat PNG / JPEG / TIFF / BMP (the project keeps the layers)");
         c.Add("file.exit", "Exit", "File", null, Close);
 
         // ---- Edit
-        c.Add("edit.undo", "Undo", "Edit", "Ctrl+Z", () => _canvas.Undo(), () => D.History.CanUndo, "");
+        c.Add("edit.undo", "Undo", "Edit", "Ctrl+Z", () => _canvas.Undo(), () => D.History.CanUndo);
         c["edit.undo"].AliasGestures.Add(new Shortcut(System.Windows.Input.Key.Z, System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Alt));
-        c.Add("edit.redo", "Redo", "Edit", "Ctrl+Shift+Z", () => _canvas.Redo(), () => D.History.CanRedo, "");
+        c.Add("edit.redo", "Redo", "Edit", "Ctrl+Shift+Z", () => _canvas.Redo(), () => D.History.CanRedo);
         c["edit.redo"].AliasGestures.Add(new Shortcut(System.Windows.Input.Key.Y, System.Windows.Input.ModifierKeys.Control));
-        c.Add("edit.cut", "Cut", "Edit", "Ctrl+X", CmdCut, () => D.Selection != null, "");
-        c.Add("edit.copy", "Copy", "Edit", "Ctrl+C", CmdCopy, icon: "");
+        c.Add("edit.cut", "Cut", "Edit", "Ctrl+X", CmdCut, () => D.Selection != null);
+        c.Add("edit.copy", "Copy", "Edit", "Ctrl+C", CmdCopy);
         c.Add("edit.copyMerged", "Copy merged", "Edit", "Ctrl+Shift+C", CmdCopyMerged, description: "Copies what you see, all layers together");
-        c.Add("edit.paste", "Paste as new layer", "Edit", "Ctrl+V", CmdPaste, icon: "");
+        c.Add("edit.paste", "Paste as new layer", "Edit", "Ctrl+V", CmdPaste);
         c.Add("edit.delete", "Delete selected", "Edit", "Del", CmdDeleteSel, () => D.Selection != null);
         c.Add("edit.fill", "Fill with colour", "Edit", "Alt+Backspace", CmdFill);
-        c.Add("edit.transform", "Free transform", "Edit", "Ctrl+T", CmdTransform, NoTransform, "",
+        c.Add("edit.transform", "Free transform", "Edit", "Ctrl+T", CmdTransform, NoTransform,
             description: "Scale, rotate, stretch, perspective: Enter applies, Esc cancels");
 
         // ---- Image
@@ -64,7 +64,7 @@ public partial class MainWindow
         c.Add("select.toMask", "Mask from selection", "Select", null, LayerAddMask, () => D.Selection != null && D.ActiveLayer.Mask == null);
 
         // ---- Layer
-        c.Add("layer.new", "New layer", "Layer", "Ctrl+Shift+N", () => Run(LayerOps.Add(D)), icon: "");
+        c.Add("layer.new", "New layer", "Layer", "Ctrl+Shift+N", () => Run(LayerOps.Add(D)));
         c.Add("layer.newGroup", "New group", "Layer", null, () => Run(LayerOps.AddGroup(D)));
         foreach (var a in Adjustment.Defaults)
             c.Add(AdjustmentCommand(a), a.Title, "Adjustment layer", null, () => AddAdjustmentLayer(a), description: AdjustmentsPanel.Describe(a));
@@ -84,14 +84,14 @@ public partial class MainWindow
         c.Add("layer.selectBelow", "Select layer below", "Layer", "Alt+[", () => _canvas.SelectRelative(-1));
 
         // ---- View
-        c.Add("view.fit", "Fit on screen", "View", "Ctrl+0", () => _canvas.Fit(), icon: "");
-        c.Add("view.actual", "Actual pixels (100 %)", "View", "Ctrl+1", () => _canvas.ActualPixels(), icon: "");
-        c.Add("view.zoomIn", "Zoom in", "View", "Ctrl++", () => _canvas.ZoomBy(1.25), icon: "");
-        c.Add("view.zoomOut", "Zoom out", "View", "Ctrl+-", () => _canvas.ZoomBy(0.8), icon: "");
-        c.Add("view.rotateLeft", "Rotate view left 15°", "View", "4", () => _canvas.RotateBy(-15), icon: "");
+        c.Add("view.fit", "Fit on screen", "View", "Ctrl+0", () => _canvas.Fit());
+        c.Add("view.actual", "Actual pixels (100 %)", "View", "Ctrl+1", () => _canvas.ActualPixels());
+        c.Add("view.zoomIn", "Zoom in", "View", "Ctrl++", () => _canvas.ZoomBy(1.25));
+        c.Add("view.zoomOut", "Zoom out", "View", "Ctrl+-", () => _canvas.ZoomBy(0.8));
+        c.Add("view.rotateLeft", "Rotate view left 15°", "View", "4", () => _canvas.RotateBy(-15));
         c.Add("view.rotateRight", "Rotate view right 15°", "View", "6", () => _canvas.RotateBy(15));
         c.Add("view.resetRotation", "Reset view rotation", "View", "5", () => _canvas.ResetRotation());
-        c.Add("view.mirror", "Mirror view", "View", "Shift+M", () => _canvas.ToggleMirror(), icon: "", isChecked: () => _canvas.View.Mirror);
+        c.Add("view.mirror", "Mirror view", "View", "Shift+M", () => _canvas.ToggleMirror(), isChecked: () => _canvas.View.Mirror);
 
         // ---- Window (panels and layout)
         foreach (var p in _dock.Panels)
@@ -100,7 +100,7 @@ public partial class MainWindow
             c.Add($"window.{id}", p.Title, "Window", null, () => _dock.Toggle(id), isChecked: () => _dock.Layout.IsVisible(id));
         }
         c.Add("window.resetLayout", "Reset layout", "Window", null, () => _dock.Reset(DefaultLayout()), description: "Puts every panel back where it started");
-        c.Add("window.palette", "Command palette…", "Window", "Ctrl+Shift+P", ShowPalette, icon: "");
+        c.Add("window.palette", "Command palette…", "Window", "Ctrl+Shift+P", ShowPalette);
 
         // ---- Pen
         c.Add("pen.ink", "Windows Ink", "Pen", null, () => _host.UseWinTab(false), isChecked: () => _host.PenBackend == InputBackend.WindowsInk);
@@ -170,10 +170,9 @@ public partial class MainWindow
     ];
 
     /// <summary>"adjust.levels", "adjust.hueSaturation"…: the same names project files use.</summary>
-    private static string AdjustmentCommand(Adjustment a) =>
-        "adjust." + System.Text.Json.JsonSerializer.SerializeToNode(a, typeof(Adjustment))!["type"]!.GetValue<string>();
+    private static string AdjustmentCommand(Adjustment a) => AdjustmentsPanel.IconOf(a);
 
-    private static readonly string[] CommandBarItems =
+    public static readonly string[] CommandBarItems =
     [
         "file.new", "file.open", "file.save", "-", "edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.paste", "-",
         "edit.transform", "-", "view.fit", "view.actual", "view.zoomOut", "view.zoomIn", "view.rotateLeft", "view.mirror", "-", "file.export",

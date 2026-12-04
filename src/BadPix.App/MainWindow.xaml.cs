@@ -46,6 +46,7 @@ public partial class MainWindow : Window
         _gpu = GpuDevice.TryCreate(out var reason) ?? throw new InvalidOperationException("BadPIX needs Direct3D 11: " + reason);
         _renderer = new CanvasRenderer(_gpu);
         _host = new CanvasHost(_renderer);
+        Icons.CursorFactory.Install();
         _canvas = new CanvasController(_host, _renderer, Document.CreateBlank(2560, 1440, (255, 255, 255)));
         StatusGpu.Text = _gpu.IsSoftware ? $"⚠ {_gpu.Description}: {reason}" : _gpu.Description;
 
@@ -94,7 +95,7 @@ public partial class MainWindow : Window
         CloseButton.Click += (_, _) => Close();
         StateChanged += (_, _) =>
         {
-            MaxIcon.Text = WindowState == WindowState.Maximized ? "" : "";
+            MaxIcon.Id = WindowState == WindowState.Maximized ? "ui.restore" : "ui.maximise";
             MaxButton.ToolTip = WindowState == WindowState.Maximized ? "Restore" : "Maximise";
         };
         HookMaximizedPadding();
@@ -169,10 +170,9 @@ public partial class MainWindow : Window
             var key = _commands.Contains("tool." + def.Id) ? _commands["tool." + def.Id].GestureText : "";
             var b = new RadioButton
             {
-                Style = (Style)FindResource("ToolButton"), Content = def.Icon, GroupName = "Tools",
+                Style = (Style)FindResource("ToolButton"), Content = new Icons.Icon(def.Icon, 20), GroupName = "Tools",
                 ToolTip = key.Length > 0 ? $"{def.Name} ({key})\n{def.Hint}" : $"{def.Name}\n{def.Hint}",
             };
-            if (def.SymbolFont) b.FontFamily = new FontFamily("Segoe UI Symbol");
             b.Checked += (_, _) => SetTool(def.Tool);
             _toolButtons[def.Tool] = b;
             ToolsColumn.Children.Add(b);

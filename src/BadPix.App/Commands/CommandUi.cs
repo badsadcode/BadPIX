@@ -33,6 +33,7 @@ public static class CommandUi
                 {
                     var c = registry[id];
                     var mi = new MenuItem { Header = c.Title, InputGestureText = c.GestureText, Tag = c, ToolTip = c.Description };
+                    if (c.IsChecked == null && Icons.IconLibrary.Has(c.IconId)) mi.Icon = new Icons.Icon(c.IconId, 16);   // ticks use that spot
                     mi.Click += (_, _) => registry.Run(c.Id);
                     item.Items.Add(mi);
                     break;
@@ -59,7 +60,7 @@ public static class CommandUi
         var c = registry[id];
         var b = new Button
         {
-            Content = new TextBlock { Text = c.Icon ?? "?", FontFamily = IconFont, FontSize = 15 },
+            Content = new Icons.Icon(c.IconId, 18),
             ToolTip = c.GestureText.Length > 0 ? $"{c.Title} ({c.GestureText})" : c.Title,
             Width = 34, Height = 30, Margin = new Thickness(1, 0, 1, 0), Focusable = false, Tag = c,
         };

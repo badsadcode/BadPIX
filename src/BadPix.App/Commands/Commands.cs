@@ -19,8 +19,12 @@ public sealed class AppCommand
     public Func<bool>? CanExecute { get; init; }
     /// <summary>For on/off commands (shown with a tick in menus).</summary>
     public Func<bool>? IsChecked { get; init; }
-    /// <summary>Segoe Fluent / MDL2 icon glyph for toolbars (optional).</summary>
+    /// <summary>
+    /// Its icon in our set (Icons/*.svg). Icons are named after the commands they show, so this is only set when they
+    /// differ; see <see cref="IconId"/>.
+    /// </summary>
     public string? Icon { get; init; }
+    public string IconId => Icon ?? Id;
     /// <summary>Longer explanation (tooltips, command palette).</summary>
     public string? Description { get; init; }
     public Shortcut? Gesture { get; set; }

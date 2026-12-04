@@ -89,9 +89,6 @@ internal static partial class Native
         IDC_SIZENWSE = 32642, IDC_SIZENESW = 32643, IDC_SIZEWE = 32644, IDC_SIZENS = 32645;
 
     [LibraryImport("user32.dll")]
-    public static partial nint CreateCursor(nint instance, int xHotSpot, int yHotSpot, int width, int height, byte[] andPlane, byte[] xorPlane);
-
-    [LibraryImport("user32.dll")]
     public static partial nint SetCapture(nint hwnd);
 
     [LibraryImport("user32.dll")]

@@ -375,8 +375,8 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     private CanvasCursor CurrentCursor => _drag switch
     {
         Drag.Pan => CanvasCursor.Move,
-        Drag.Rotate => CanvasCursor.Move,
-        Drag.Pick => CanvasCursor.Cross,
+        Drag.Rotate => CanvasCursor.Rotate,
+        Drag.Pick => CanvasCursor.Pick,
         Drag.Move => CanvasCursor.Move,
         Drag.Transform => TransformCursor(_transform!.Handle),
         _ => EffectiveTool switch
@@ -384,8 +384,8 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
             _ when _transform != null => TransformCursor(_hover is { } h ? HandleAt(_transform, h) : 8),
             CanvasTool.Brush or CanvasTool.Eraser => Brush.Size * View.Zoom >= 6 ? CanvasCursor.None : CanvasCursor.Cross,
             CanvasTool.Hand => CanvasCursor.Hand,
-            CanvasTool.Rotate => CanvasCursor.Move,
-            CanvasTool.Eyedropper => CanvasCursor.Cross,
+            CanvasTool.Rotate => CanvasCursor.Rotate,
+            CanvasTool.Eyedropper => CanvasCursor.Pick,
             CanvasTool.SelectRect or CanvasTool.SelectEllipse or CanvasTool.Lasso or CanvasTool.PolygonLasso or CanvasTool.MagicWand or CanvasTool.Crop => CanvasCursor.Cross,
             CanvasTool.Move => CanvasCursor.Move,
             _ => CanvasCursor.Arrow,

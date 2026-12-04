@@ -84,7 +84,7 @@ public sealed class AdjustmentsPanel : StackPanel
                     Orientation = Orientation.Horizontal,
                     Children =
                     {
-                        new TextBlock { Text = Glyph(a), FontFamily = new FontFamily("Segoe UI Symbol"), Width = 24, FontSize = 14 },
+                        new Icons.Icon(IconOf(a), 16) { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center },
                         new TextBlock { Text = a.Title },
                     },
                 },
@@ -96,17 +96,17 @@ public sealed class AdjustmentsPanel : StackPanel
         }
     }
 
-    /// <summary>A small symbol per adjustment (Segoe UI Symbol), used here and in the Layers panel.</summary>
-    public static string Glyph(Adjustment a) => a switch
+    /// <summary>The adjustment's icon ("adjust.levels"); also its command id and its name in project files.</summary>
+    public static string IconOf(Adjustment a) => "adjust." + a switch
     {
-        LevelsAdjustment => "▥",
-        CurvesAdjustment => "∿",
-        HueSaturationAdjustment => "◑",
-        ExposureAdjustment => "☀",
-        ColorBalanceAdjustment => "⚖",
-        BrightnessContrastAdjustment => "◐",
-        InvertAdjustment => "◧",
-        _ => "◐",
+        LevelsAdjustment => "levels",
+        CurvesAdjustment => "curves",
+        HueSaturationAdjustment => "hueSaturation",
+        ExposureAdjustment => "exposure",
+        ColorBalanceAdjustment => "colorBalance",
+        BrightnessContrastAdjustment => "brightnessContrast",
+        InvertAdjustment => "invert",
+        _ => "levels",
     };
 
     public static string Describe(Adjustment a) => a switch
@@ -136,11 +136,10 @@ public sealed class AdjustmentsPanel : StackPanel
         reset.Click += (_, _) => Set(Adjustment.Defaults.First(d => d.GetType() == _shownType));
         DockPanel.SetDock(reset, Dock.Right);
         head.Children.Add(reset);
-        head.Children.Add(new TextBlock
-        {
-            Text = Glyph(a) + "  " + a.Title, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
-            FontFamily = new FontFamily("Segoe UI Symbol, Segoe UI"),
-        });
+        var title = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        title.Children.Add(new Icons.Icon(IconOf(a), 18) { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
+        title.Children.Add(new TextBlock { Text = a.Title, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(title);
         Children.Add(head);
 
         switch (a)

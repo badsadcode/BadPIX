@@ -21,8 +21,8 @@ public sealed class LayersPanel : StackPanel
     private readonly ComboBox _blend = new() { Width = 150, Focusable = false };
     private readonly Slider _opacity = new() { Minimum = 0, Maximum = 100, Width = 110, Focusable = false, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _opacityText = new() { Width = 44, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-    private readonly ToggleButton _lockAlpha = Toggle("", "Lock transparency: paint only where there's already something");
-    private readonly ToggleButton _lockPixels = Toggle("", "Lock pixels: no painting on this layer");
+    private readonly ToggleButton _lockAlpha = Toggle("layer.lockAlpha", "Lock transparency: paint only where there's already something");
+    private readonly ToggleButton _lockPixels = Toggle("layer.lockPixels", "Lock pixels: no painting on this layer");
     private readonly StackPanel _rows = new();
     private readonly Dictionary<Layer, Image> _thumbs = [];
     private CanvasController? _canvas;
@@ -30,7 +30,6 @@ public sealed class LayersPanel : StackPanel
 
     public LayersPanel()
     {
-        _lockAlpha.Content = new TextBlock { Text = "α", FontWeight = FontWeights.Bold, FontSize = 14 };
 
         var row1 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
         row1.Children.Add(_blend);
@@ -50,15 +49,15 @@ public sealed class LayersPanel : StackPanel
         });
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
-        buttons.Children.Add(Button("", "New layer (Ctrl+Shift+N)", () => Run(d => LayerOps.Add(d))));
-        buttons.Children.Add(Button("", "New group (Ctrl+G puts the active layer in a group)", () => Run(LayerOps.AddGroup)));
+        buttons.Children.Add(Button("layer.new", "New layer (Ctrl+Shift+N)", () => Run(d => LayerOps.Add(d))));
+        buttons.Children.Add(Button("layer.newGroup", "New group (Ctrl+G puts the active layer in a group)", () => Run(LayerOps.AddGroup)));
         buttons.Children.Add(AdjustmentButton());
-        buttons.Children.Add(Button("", "Add a mask (white shows, black hides)", () => Run(LayerOps.AddMask)));
-        buttons.Children.Add(Button("", "Duplicate layer (Ctrl+J)", () => Run(LayerOps.Duplicate)));
-        buttons.Children.Add(Button("", "Merge down (Ctrl+E)", MergeDown));
-        buttons.Children.Add(Button("", "Move layer up (Ctrl+])", () => Run(d => LayerOps.Move(d, +1))));
-        buttons.Children.Add(Button("", "Move layer down (Ctrl+[)", () => Run(d => LayerOps.Move(d, -1))));
-        buttons.Children.Add(Button("", "Delete layer or group", () => Run(LayerOps.Delete)));
+        buttons.Children.Add(Button("layer.addMask", "Add a mask (white shows, black hides)", () => Run(LayerOps.AddMask)));
+        buttons.Children.Add(Button("layer.duplicate", "Duplicate layer (Ctrl+J)", () => Run(LayerOps.Duplicate)));
+        buttons.Children.Add(Button("layer.mergeDown", "Merge down (Ctrl+E)", MergeDown));
+        buttons.Children.Add(Button("layer.moveUp", "Move layer up (Ctrl+])", () => Run(d => LayerOps.Move(d, +1))));
+        buttons.Children.Add(Button("layer.moveDown", "Move layer down (Ctrl+[)", () => Run(d => LayerOps.Move(d, -1))));
+        buttons.Children.Add(Button("layer.delete", "Delete layer or group", () => Run(LayerOps.Delete)));
         Children.Add(buttons);
 
         _blend.SelectionChanged += (_, _) =>
@@ -112,19 +111,19 @@ public sealed class LayersPanel : StackPanel
     /// <summary>Double-click on an adjustment layer: show its settings.</summary>
     public event Action? ShowAdjustmentsRequested;
 
-    /// <summary>"◐": a menu of adjustments; picking one adds an adjustment layer.</summary>
+    /// <summary>A menu of adjustments; picking one adds an adjustment layer.</summary>
     private Button AdjustmentButton()
     {
         var b = new Button
         {
-            Content = new TextBlock { Text = "◐", FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 14 },
+            Content = new Icons.Icon("layer.newAdjustment", 16),
             ToolTip = "New adjustment layer", Width = 30, Height = 28, Margin = new Thickness(0, 0, 3, 0), Focusable = false,
         };
         var menu = new ContextMenu { PlacementTarget = b, Placement = PlacementMode.Top };
         foreach (var a in Adjustment.Defaults)
         {
             var mi = new MenuItem { Header = a.Title, ToolTip = AdjustmentsPanel.Describe(a),
-                Icon = new TextBlock { Text = AdjustmentsPanel.Glyph(a), FontFamily = new FontFamily("Segoe UI Symbol") } };
+                Icon = new Icons.Icon(AdjustmentsPanel.IconOf(a), 16) };
             mi.Click += (_, _) => AddAdjustmentRequested?.Invoke(a);
             menu.Items.Add(mi);
         }
@@ -189,8 +188,7 @@ public sealed class LayersPanel : StackPanel
 
         var eye = new Button
         {
-            Content = new TextBlock { Text = layer.Visible ? "\uE7B3" : "\uED1A", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 14,
-                Foreground = layer.Visible ? Brush("Text") : Brush("TextFaint") },
+            Content = new Icons.Icon(layer.Visible ? "layer.visible" : "layer.hidden", 16) { Foreground = layer.Visible ? Brush("Text") : Brush("TextFaint") },
             ToolTip = layer.Visible ? "Hide" : "Show", Padding = new Thickness(0), Focusable = false, Background = Brushes.Transparent,
         };
         eye.Click += (_, e) =>
@@ -205,7 +203,7 @@ public sealed class LayersPanel : StackPanel
         {
             var fold = new Button
             {
-                Content = new TextBlock { Text = layer.Collapsed ? "\uE76C" : "\uE70D", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 10 },
+                Content = new Icons.Icon(layer.Collapsed ? "layer.folded" : "layer.unfolded", 14),
                 Width = 20, Padding = new Thickness(0), Focusable = false, Background = Brushes.Transparent, ToolTip = layer.Collapsed ? "Unfold" : "Fold",
             };
             fold.Click += (_, e) => { e.Handled = true; layer.Collapsed = !layer.Collapsed; Refresh(); };
@@ -213,8 +211,7 @@ public sealed class LayersPanel : StackPanel
             pictures.Children.Add(new Border
             {
                 Width = ThumbW - 20, Height = ThumbH, Margin = new Thickness(0, 0, 0, 0),
-                Child = new TextBlock { Text = "\uE8B7", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 18,
-                    Foreground = Brush("TextDim"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                Child = new Icons.Icon("layer.group", 20) { Foreground = Brush("TextDim"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             });
         }
         else if (layer.Adjustment is { } adj)
@@ -223,8 +220,7 @@ public sealed class LayersPanel : StackPanel
             {
                 Width = ThumbW, Height = ThumbH, BorderThickness = new Thickness(2), BorderBrush = Brush("BorderBrush"), Background = Brush("Bg1"),
                 ToolTip = $"{adj.Title}: double-click for its settings",
-                Child = new TextBlock { Text = AdjustmentsPanel.Glyph(adj), FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 16,
-                    Foreground = Brush("Text"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                Child = new Icons.Icon(AdjustmentsPanel.IconOf(adj), 18) { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             };
             icon.MouseLeftButtonDown += (_, e) =>
             {
@@ -278,8 +274,8 @@ public sealed class LayersPanel : StackPanel
         grid.Children.Add(name);
 
         var badges = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        if (layer.LockAlpha) badges.Children.Add(new TextBlock { Text = "α", FontWeight = FontWeights.Bold, Foreground = Brush("TextDim"), Margin = new Thickness(4, 0, 0, 0), ToolTip = "Transparency locked" });
-        if (layer.LockPixels) badges.Children.Add(new TextBlock { Text = "\uE72E", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), Foreground = Brush("TextDim"), Margin = new Thickness(4, 0, 0, 0), ToolTip = "Locked" });
+        if (layer.LockAlpha) badges.Children.Add(new Icons.Icon("layer.lockAlpha", 14) { Foreground = Brush("TextDim"), Margin = new Thickness(4, 0, 0, 0), ToolTip = "Transparency locked" });
+        if (layer.LockPixels) badges.Children.Add(new Icons.Icon("layer.lockPixels", 14) { Foreground = Brush("TextDim"), Margin = new Thickness(4, 0, 0, 0), ToolTip = "Locked" });
         if (layer.Blend is not (BlendMode.Normal or BlendMode.PassThrough)) badges.Children.Add(new TextBlock { Text = "fx", Foreground = Brush("TextDim"), Margin = new Thickness(4, 0, 0, 0), ToolTip = BlendMath.DisplayName(layer.Blend) });
         Grid.SetColumn(badges, 4);
         grid.Children.Add(badges);
@@ -351,7 +347,7 @@ public sealed class LayersPanel : StackPanel
 
     private static ToggleButton Toggle(string icon, string tip) => new()
     {
-        Content = new TextBlock { Text = icon, FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 13 },
+        Content = new Icons.Icon(icon, 16),
         ToolTip = tip, Width = 30, Height = 26, Margin = new Thickness(6, 0, 0, 0), Focusable = false,
     };
 
@@ -359,7 +355,7 @@ public sealed class LayersPanel : StackPanel
     {
         var b = new Button
         {
-            Content = new TextBlock { Text = icon, FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 13 },
+            Content = new Icons.Icon(icon, 16),
             ToolTip = tip, Width = 30, Height = 28, Margin = new Thickness(0, 0, 3, 0), Focusable = false,
         };
         b.Click += (_, _) => click();

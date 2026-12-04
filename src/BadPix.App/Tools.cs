@@ -11,29 +11,32 @@ public enum ToolOptions { Brush, Selection, Wand, Move, HintOnly }
 /// ellipse, L: lasso / polygon lasso).
 /// </summary>
 public sealed record ToolDef(
-    CanvasTool Tool, string Id, string Name, string Icon, string? Key, ToolOptions Options, string Hint,
-    bool SymbolFont = false, bool GroupStart = false);
+    CanvasTool Tool, string Id, string Name, string? Key, ToolOptions Options, string Hint, bool GroupStart = false)
+{
+    /// <summary>Its icon in our set (Icons/tool.*.svg).</summary>
+    public string Icon => "tool." + Id;
+}
 
 public static class ToolList
 {
     public static readonly IReadOnlyList<ToolDef> All =
     [
-        new(CanvasTool.Brush, "brush", "Brush", "", "B", ToolOptions.Brush, "Paint · [ ] size · Shift+[ ] hardness · hold Alt to pick a colour"),
-        new(CanvasTool.Eraser, "eraser", "Eraser", "", "E", ToolOptions.Brush, "Erase (or flip your pen)"),
-        new(CanvasTool.Eyedropper, "pick", "Pick colour", "", "I", ToolOptions.HintOnly, "Click to pick a colour from the picture (also: hold Alt, or right-click)"),
-        new(CanvasTool.Hand, "hand", "Hand", "", "H", ToolOptions.HintOnly, "Drag to move the view (also: hold Space, or the middle mouse button)"),
-        new(CanvasTool.Rotate, "rotate", "Rotate view", "", null, ToolOptions.HintOnly, "Drag to turn the view (also: hold R, or Shift+wheel) · 5 resets"),
-        new(CanvasTool.Move, "move", "Move", "✥", "V", ToolOptions.Move,
-            "Drag to move · Ctrl: one axis · Alt: precise · arrows nudge (Shift: 10 px)", SymbolFont: true, GroupStart: true),
-        new(CanvasTool.Crop, "crop", "Crop", "", "C", ToolOptions.HintOnly, "Drag the part to keep · Enter crops · Esc cancels"),
-        new(CanvasTool.SelectRect, "rect", "Rectangle selection", "⬚", "M", ToolOptions.Selection,
-            "Shift adds, Alt subtracts, Shift+Alt intersects · a click without dragging deselects", SymbolFont: true, GroupStart: true),
-        new(CanvasTool.SelectEllipse, "ellipse", "Ellipse selection", "◌", "M", ToolOptions.Selection,
-            "Shift adds, Alt subtracts, Shift+Alt intersects · a click without dragging deselects", SymbolFont: true),
-        new(CanvasTool.Lasso, "lasso", "Lasso", "➰", "L", ToolOptions.Selection, "Draw around something · Shift adds, Alt subtracts", SymbolFont: true),
-        new(CanvasTool.PolygonLasso, "polygon", "Polygon lasso", "⬠", "L", ToolOptions.Selection,
-            "Click corners · click the first one or Enter to close · Backspace: undo a point · Esc: cancel", SymbolFont: true),
-        new(CanvasTool.MagicWand, "wand", "Magic wand", "✦", "W", ToolOptions.Wand, "Click a colour · Shift adds, Alt subtracts", SymbolFont: true),
+        new(CanvasTool.Brush, "brush", "Brush", "B", ToolOptions.Brush, "Paint · [ ] size · Shift+[ ] hardness · hold Alt to pick a colour"),
+        new(CanvasTool.Eraser, "eraser", "Eraser", "E", ToolOptions.Brush, "Erase (or flip your pen)"),
+        new(CanvasTool.Eyedropper, "pick", "Pick colour", "I", ToolOptions.HintOnly, "Click to pick a colour from the picture (also: hold Alt, or right-click)"),
+        new(CanvasTool.Hand, "hand", "Hand", "H", ToolOptions.HintOnly, "Drag to move the view (also: hold Space, or the middle mouse button)"),
+        new(CanvasTool.Rotate, "rotate", "Rotate view", null, ToolOptions.HintOnly, "Drag to turn the view (also: hold R, or Shift+wheel) · 5 resets"),
+        new(CanvasTool.Move, "move", "Move", "V", ToolOptions.Move,
+            "Drag to move · Ctrl: one axis · Alt: precise · arrows nudge (Shift: 10 px)", GroupStart: true),
+        new(CanvasTool.Crop, "crop", "Crop", "C", ToolOptions.HintOnly, "Drag the part to keep · Enter crops · Esc cancels"),
+        new(CanvasTool.SelectRect, "rect", "Rectangle selection", "M", ToolOptions.Selection,
+            "Shift adds, Alt subtracts, Shift+Alt intersects · a click without dragging deselects", GroupStart: true),
+        new(CanvasTool.SelectEllipse, "ellipse", "Ellipse selection", "M", ToolOptions.Selection,
+            "Shift adds, Alt subtracts, Shift+Alt intersects · a click without dragging deselects"),
+        new(CanvasTool.Lasso, "lasso", "Lasso", "L", ToolOptions.Selection, "Draw around something · Shift adds, Alt subtracts"),
+        new(CanvasTool.PolygonLasso, "polygon", "Polygon lasso", "L", ToolOptions.Selection,
+            "Click corners · click the first one or Enter to close · Backspace: undo a point · Esc: cancel"),
+        new(CanvasTool.MagicWand, "wand", "Magic wand", "W", ToolOptions.Wand, "Click a colour · Shift adds, Alt subtracts"),
     ];
 
     public static ToolDef For(CanvasTool t) => All.First(d => d.Tool == t);

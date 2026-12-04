@@ -28,4 +28,9 @@
     <Resource Include="Assets\badpix-logo.png" />
     <Resource Include="Assets\badpix.ico" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Our icon set (docs/ICONS.md): SVG sources, read at run time by Icons/IconLibrary.cs. -->
+    <EmbeddedResource Include="Icons\*.svg" LogicalName="icons/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Icons\cursors\*.svg" LogicalName="cursors/%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>
