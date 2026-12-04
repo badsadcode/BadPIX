@@ -16,9 +16,9 @@ public sealed record PanelDef(string Id, string Title, FrameworkElement Content,
 
 /// <summary>
 /// The docking area around the canvas: zones on the left, right and bottom, each a stack of tab groups with splitters.
-/// Panels move with their tab's right-click menu (dock left / right / bottom, make a group of their own, float, hide)
-/// or by dragging a tab out of the window area (it floats where you drop it). Closing a floating panel's window docks it
-/// again. The arrangement lives in a <see cref="DockLayout"/>, so it can be saved, restored and reset.
+/// Panels move by dragging their tab (onto another group's tabs, the edge of a group, the canvas's edges, or anywhere
+/// else to float), by dragging a floating window back onto a target, or with the tab's right-click menu (dock left /
+/// right / bottom, make a group of their own, float, hide). Closing a floating panel's window docks it again. The arrangement lives in a <see cref="DockLayout"/>, so it can be saved, restored and reset.
 /// </summary>
 public sealed class DockHost : Grid
 {
@@ -128,6 +128,7 @@ public sealed class DockHost : Grid
         for (int i = Children.Count - 1; i >= 0; i--) if (Children[i] != _center) Children.RemoveAt(i);
         RowDefinitions.Clear();
         ColumnDefinitions.Clear();
+        _groupViews.Clear();
         bool left = Layout.Left.Count > 0, right = Layout.Right.Count > 0, bottom = Layout.Bottom.Count > 0;
 
         ColumnDefinitions.Add(new ColumnDefinition { Width = left ? new GridLength(Layout.LeftWidth) : new GridLength(0) });
@@ -214,6 +215,7 @@ public sealed class DockHost : Grid
     private TabControl Group(DockZone zone, DockGroup g)
     {
         var tabs = new TabControl { Padding = new Thickness(0) };
+        _groupViews.Add((tabs, zone, g));
         foreach (var id in g.Panels)
         {
             var def = _panels[id];
@@ -224,7 +226,7 @@ public sealed class DockHost : Grid
                 Content = new ScrollViewer { Content = def.Content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12, 10, 12, 12) },
                 ContextMenu = TabMenu(id, zone),
             };
-            AttachDragOut(tab, id);
+            AttachDrag(tab, id);
             tabs.Items.Add(tab);
             if (id == g.Selected) tabs.SelectedItem = tab;
         }
@@ -252,23 +254,116 @@ public sealed class DockHost : Grid
         return m;
     }
 
-    /// <summary>Dragging a tab well away from the docking area floats the panel at the pointer.</summary>
-    private void AttachDragOut(TabItem tab, string id)
+    // ------------------------------------------------------------------ drag and drop
+
+    /// <summary>Where a dragged panel would go: the area to highlight (in this host's coordinates) and what to do.</summary>
+    private sealed record DropTarget(Rect Area, Action<string> Apply);
+
+    private readonly List<(TabControl Tabs, DockZone Zone, DockGroup Group)> _groupViews = [];
+    private DropIndicator? _indicator;
+
+    /// <summary>
+    /// The drop target under <paramref name="p"/> for panel <paramref name="id"/>: a group's tab strip (a tab there, at
+    /// that position), a group's near or far quarter (a new group before or after it), its middle (a tab at the end),
+    /// or a band along the canvas's left, right or bottom edge (a new group in that zone). Null: float it there.
+    /// </summary>
+    private DropTarget? TargetAt(Point p, string id)
+    {
+        foreach (var (tabs, zone, g) in _groupViews)
+        {
+            if (!tabs.IsVisible) continue;
+            var r = tabs.TransformToAncestor(this).TransformBounds(new Rect(tabs.RenderSize));
+            if (!r.Contains(p)) continue;
+            var items = tabs.Items.OfType<TabItem>().Select(t => t.TransformToAncestor(this).TransformBounds(new Rect(t.RenderSize))).ToList();
+            double stripBottom = items.Count > 0 ? items.Max(b => b.Bottom) + 2 : r.Top + 28;
+            if (p.Y <= stripBottom)
+            {
+                int index = items.Count;
+                for (int i = 0; i < items.Count; i++) if (p.X < (items[i].Left + items[i].Right) / 2) { index = i; break; }
+                return new DropTarget(r, pid => Layout.DockAsTab(pid, g, index));
+            }
+            bool vertical = zone != DockZone.Bottom;
+            double along = vertical ? (p.Y - stripBottom) / Math.Max(1, r.Bottom - stripBottom) : (p.X - r.Left) / Math.Max(1, r.Width);
+            if (along < 0.25 || along > 0.75)
+            {
+                bool after = along > 0.75;
+                var half = vertical
+                    ? new Rect(r.Left, after ? r.Top + r.Height / 2 : r.Top, r.Width, r.Height / 2)
+                    : new Rect(after ? r.Left + r.Width / 2 : r.Left, r.Top, r.Width / 2, r.Height);
+                return new DropTarget(half, pid => Layout.DockBeside(pid, zone, g, after));
+            }
+            int keep = g.Panels.Contains(id) ? g.Panels.IndexOf(id) : g.Panels.Count;   // its own group's middle: no change
+            return new DropTarget(r, pid => Layout.DockAsTab(pid, g, keep));
+        }
+        var c = _center.TransformToAncestor(this).TransformBounds(new Rect(_center.RenderSize));
+        if (!c.Contains(p)) return null;
+        const double band = 70;
+        if (p.X < c.Left + band) return new DropTarget(new Rect(c.Left, c.Top, Math.Min(Layout.LeftWidth, c.Width / 3), c.Height), pid => Layout.DockAtEdge(pid, DockZone.Left, atStart: false));
+        if (p.X > c.Right - band) return new DropTarget(new Rect(c.Right - Math.Min(Layout.RightWidth, c.Width / 3), c.Top, Math.Min(Layout.RightWidth, c.Width / 3), c.Height), pid => Layout.DockAtEdge(pid, DockZone.Right, atStart: false));
+        if (p.Y > c.Bottom - band) return new DropTarget(new Rect(c.Left, c.Bottom - Math.Min(Layout.BottomHeight, c.Height / 3), c.Width, Math.Min(Layout.BottomHeight, c.Height / 3)), pid => Layout.DockAtEdge(pid, DockZone.Bottom, atStart: false));
+        return null;
+    }
+
+    /// <summary>The highlight is a see-through window of its own: it has to show over the canvas, a native window.</summary>
+    private void ShowDropArea(DropTarget? t)
+    {
+        if (t == null) { _indicator?.Hide(); return; }
+        _indicator ??= new DropIndicator();
+        var a = DipFromScreen(PointToScreen(t.Area.TopLeft));
+        var b = DipFromScreen(PointToScreen(t.Area.BottomRight));
+        _indicator.Left = a.X; _indicator.Top = a.Y;
+        _indicator.Width = Math.Max(10, b.X - a.X); _indicator.Height = Math.Max(10, b.Y - a.Y);
+        if (!_indicator.IsVisible) _indicator.Show();
+    }
+
+    private void DropPanel(string id, DropTarget t)
+    {
+        CloseWindow(id);
+        t.Apply(id);
+        Rebuild();
+    }
+
+    /// <summary>
+    /// Dragging a tab: a highlight shows where the panel would land (see <see cref="TargetAt"/>); dropping it anywhere
+    /// else (over the picture, or outside the window) floats it there. Esc cancels.
+    /// </summary>
+    private void AttachDrag(TabItem tab, string id)
     {
         Point? start = null;
+        bool dragging = false;
+        void End()
+        {
+            dragging = false;
+            start = null;
+            Mouse.OverrideCursor = null;
+            _indicator?.Hide();
+            if (tab.IsMouseCaptured) tab.ReleaseMouseCapture();
+        }
         tab.PreviewMouseLeftButtonDown += (_, e) => start = e.GetPosition(this);
-        tab.PreviewMouseLeftButtonUp += (_, _) => start = null;
         tab.PreviewMouseMove += (_, e) =>
         {
-            if (start is not { } s || e.LeftButton != MouseButtonState.Pressed) return;
+            if (start is not { } s) return;
+            if (e.LeftButton != MouseButtonState.Pressed || Keyboard.IsKeyDown(Key.Escape)) { End(); return; }
             var p = e.GetPosition(this);
-            bool outside = p.X < -20 || p.Y < -20 || p.X > ActualWidth + 20 || p.Y > ActualHeight + 20;
-            if ((p - s).Length > 60 && outside)
+            if (!dragging)
             {
-                start = null;
-                Float(id, PointToScreen(p));
+                if ((p - s).Length < 8) return;
+                dragging = true;
+                tab.CaptureMouse();
+                Mouse.OverrideCursor = Cursors.SizeAll;
             }
+            ShowDropArea(TargetAt(p, id));
         };
+        tab.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (!dragging) { start = null; return; }
+            var p = e.GetPosition(this);
+            e.Handled = true;
+            End();
+            if (TargetAt(p, id) is { } t) DropPanel(id, t);
+            else Float(id, PointToScreen(p));
+        };
+        tab.LostMouseCapture += (_, _) => { if (dragging) End(); };
     }
 
     // ------------------------------------------------------------------ floating windows
@@ -283,6 +378,13 @@ public sealed class DockHost : Grid
         };
         KeepOnScreen(w);
         w.LocationChanged += (_, _) => { f.X = w.Left; f.Y = w.Top; };
+        // Moving the window by its title bar over a drop target highlights it; letting go there docks the panel.
+        w.Moving += screen => ShowDropArea(TargetAt(PointFromScreen(screen), f.Id));
+        w.MoveEnded += screen =>
+        {
+            _indicator?.Hide();
+            if (TargetAt(PointFromScreen(screen), f.Id) is { } t) Dispatcher.BeginInvoke(() => DropPanel(f.Id, t));
+        };
         w.SizeChanged += (_, _) => { f.Width = w.ActualWidth; f.Height = w.ActualHeight; };
         w.Closed += (_, _) =>
         {
@@ -331,6 +433,12 @@ public sealed class PanelWindow : Window
 {
     public bool Quiet { get; private set; }
 
+    /// <summary>The window is being dragged by its title bar (cursor position in screen pixels).</summary>
+    public event Action<Point>? Moving;
+    /// <summary>The drag ended (cursor position in screen pixels). Not raised after a resize.</summary>
+    public event Action<Point>? MoveEnded;
+    private bool _moved;
+
     public PanelWindow(Window owner, string title, UIElement content, Action<KeyEventArgs> forwardKey)
     {
         Owner = owner;
@@ -342,8 +450,29 @@ public sealed class PanelWindow : Window
         SetResourceReference(ForegroundProperty, "Text");
         Content = content;
         PreviewKeyDown += (_, e) => { if (e.OriginalSource is not TextBox) forwardKey(e); };
-        SourceInitialized += (_, _) => DarkTitleBar(this);
+        SourceInitialized += (_, _) =>
+        {
+            DarkTitleBar(this);
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(Hook);
+        };
     }
+
+    private const int WM_MOVING = 0x0216, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
+
+    private IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        switch (msg)
+        {
+            case WM_ENTERSIZEMOVE: _moved = false; break;
+            case WM_MOVING: _moved = true; Moving?.Invoke(CursorOnScreen()); break;
+            case WM_EXITSIZEMOVE: if (_moved) MoveEnded?.Invoke(CursorOnScreen()); _moved = false; break;
+        }
+        return IntPtr.Zero;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
+    private static Point CursorOnScreen() => GetCursorPos(out var p) ? new Point(p.X, p.Y) : default;
 
     /// <summary>Takes the panel's content out of the window (before it is docked elsewhere).</summary>
     public void Release()
@@ -372,4 +501,39 @@ public sealed class PanelWindow : Window
         }
         catch { /* older Windows: light title bar, still works */ }
     }
+}
+
+/// <summary>
+/// The see-through highlight shown while dragging a panel: a window of its own, topmost, never activated and never in
+/// the way of the mouse, because WPF can't draw over the canvas (a native window) inside the main window.
+/// </summary>
+public sealed class DropIndicator : Window
+{
+    public DropIndicator()
+    {
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Topmost = true;
+        ResizeMode = ResizeMode.NoResize;
+        Focusable = false;
+        IsHitTestVisible = false;
+        var accent = (Application.Current.TryFindResource("Accent") as SolidColorBrush)?.Color ?? Colors.Red;
+        Content = new Border
+        {
+            BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(4), BorderBrush = new SolidColorBrush(accent),
+            Background = new SolidColorBrush(Color.FromArgb(70, accent.R, accent.G, accent.B)),
+        };
+        SourceInitialized += (_, _) =>
+        {
+            var h = new WindowInteropHelper(this).Handle;
+            SetWindowLong(h, GWL_EXSTYLE, GetWindowLong(h, GWL_EXSTYLE) | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+        };
+    }
+
+    private const int GWL_EXSTYLE = -20, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr h, int i, int v);
 }

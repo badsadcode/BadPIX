@@ -184,3 +184,15 @@ blank there). 175 tests.
 (the navigator's picture read from the GPU, every Settings section has rows, search finds pressure under Pen and undo
 under General, shortcuts save and reset). Clicking through tabs, footer and Settings is the first thing next time.
 **Blooper:** Sage's first try at the Settings window got cut off mid-way; "Try again" was the whole bug report.
+
+## #17 · 2026-12-04 · "Drag it where you want it"
+
+**Built:** after Tom's first try of the new build ("Drag and drop the layers"; "drag them out and drop them in"). Panels
+now dock by dragging their tab: onto another pane's tabs (it joins them, at that spot; along its own strip it
+reorders), onto the top or bottom quarter of a pane (a new pane there, sharing the space), onto the canvas's left,
+right or bottom edge (a new pane on that side), or anywhere else to float in its own window. Dragging a floating
+window back by its title bar over a target docks it. A see-through highlight shows where it will land (its own little
+window, because nothing WPF draws can cover the canvas). Layers drag too: a line shows where the layer goes, indented
+to the level it joins; a box around a group means "into this group, on top". One undoable step; groups can't go into
+themselves. 181 tests (6 new for the layout and layer moves).
+**Not yet checked by hand:** Tom is trying this build.

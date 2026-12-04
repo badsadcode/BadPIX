@@ -119,6 +119,40 @@ public static class LayerOps
         return new HistoryStep(delta > 0 ? "Move layer up" : "Move layer down", stackBefore: before, stackAfter: doc.CaptureStack());
     }
 
+    /// <summary>
+    /// Drag and drop in the Layers panel: puts <paramref name="layer"/> into <paramref name="group"/> (null: the top level)
+    /// at <paramref name="index"/> (bottom first, counted before the layer leaves its old place) and makes it active.
+    /// Null when it would change nothing or can't be done (a group into itself or one of its own groups, or nested
+    /// deeper than <see cref="Document.MaxDepth"/>).
+    /// </summary>
+    public static HistoryStep? MoveTo(Document doc, Layer layer, Layer? group, int index)
+    {
+        if (!CanMoveInto(doc, layer, group)) return null;
+        var from = doc.SiblingsOf(layer);
+        var to = doc.ListOf(group);
+        int i = from.IndexOf(layer);
+        index = Math.Clamp(index, 0, to.Count);
+        if (from == to)
+        {
+            if (index > i) index--;          // the layer's own slot closes up first
+            if (index == i) return null;
+        }
+        var before = doc.CaptureStack();
+        from.RemoveAt(i);
+        to.Insert(Math.Clamp(index, 0, to.Count), layer);
+        if (group != null) group.Collapsed = false;
+        doc.ActiveLayer = layer;
+        return new HistoryStep(layer.IsGroup ? "Move group" : "Move layer", stackBefore: before, stackAfter: doc.CaptureStack());
+    }
+
+    /// <summary>Whether <paramref name="layer"/> may go into <paramref name="group"/> (null: the top level) at all.</summary>
+    public static bool CanMoveInto(Document doc, Layer layer, Layer? group)
+    {
+        if (group != null && (!group.IsGroup || group == layer || layer.SelfAndDescendants().Contains(group))) return false;
+        int depth = group == null ? 0 : doc.DepthOf(group) + 1;
+        return depth + Height(layer) <= Document.MaxDepth;
+    }
+
     /// <summary>How many levels of groups a node brings with it (0 for a layer).</summary>
     private static int Height(Layer l) => l.IsGroup ? 1 + (l.ChildList.Count == 0 ? 0 : l.ChildList.Max(Height)) : 0;
 

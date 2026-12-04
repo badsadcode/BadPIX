@@ -89,6 +89,54 @@ public sealed class DockLayout
         at.Group.Selected = id;
     }
 
+    /// <summary>
+    /// Drag and drop onto a group's tabs: the panel becomes a tab of <paramref name="target"/> at <paramref name="index"/>
+    /// (counted before it leaves its old place, so dragging within the same group reorders its tabs).
+    /// </summary>
+    public void DockAsTab(string id, DockGroup target, int index)
+    {
+        index = Math.Clamp(index, 0, target.Panels.Count);
+        int old = target.Panels.IndexOf(id);
+        if (old >= 0)
+        {
+            if (index > old) index--;
+            target.Panels.RemoveAt(old);
+            target.Panels.Insert(index, id);
+            target.Selected = id;
+            return;
+        }
+        Remove(id);
+        target.Panels.Insert(Math.Clamp(index, 0, target.Panels.Count), id);
+        target.Selected = id;
+    }
+
+    /// <summary>
+    /// Drag and drop onto the edge of a group: the panel gets a group of its own just before (above, or left of in the
+    /// bottom zone) or after <paramref name="anchor"/>, which gives it half its space. Nothing happens when the panel is
+    /// alone in <paramref name="anchor"/> already.
+    /// </summary>
+    public void DockBeside(string id, DockZone zone, DockGroup anchor, bool after)
+    {
+        if (anchor.Panels.Count == 1 && anchor.Panels[0] == id) return;
+        Remove(id);
+        var groups = Zone(zone);
+        int at = groups.IndexOf(anchor);
+        if (at < 0) { Dock(id, zone, ownGroup: true); return; }
+        anchor.Size /= 2;
+        groups.Insert(after ? at + 1 : at, new DockGroup { Panels = [id], Selected = id, Size = anchor.Size });
+    }
+
+    /// <summary>Drag and drop onto an edge of the window: a group of its own at the start or end of that zone.</summary>
+    public void DockAtEdge(string id, DockZone zone, bool atStart)
+    {
+        var groups = Zone(zone);
+        if (groups.Count == 1 && groups[0].Panels is [var only] && only == id) return;
+        Remove(id);
+        double size = groups.Count > 0 ? groups.Average(g => g.Size) : 1;
+        var g = new DockGroup { Panels = [id], Selected = id, Size = size };
+        if (atStart) groups.Insert(0, g); else groups.Add(g);
+    }
+
     public void Float(string id, double x, double y, double w, double h)
     {
         var from = Find(id)?.Zone ?? DockZone.Right;

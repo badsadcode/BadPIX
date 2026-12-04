@@ -94,7 +94,7 @@ No phone? No problem. BadPIX works perfectly fine without it.
 |---|---|
 | 🖌️ Painting | Eleven brushes in a Brushes panel (hard and soft round, airbrush, pencil, ink, marker, charcoal, chalk, bristle, splatter, textured): shaped tips, paper and canvas grain, tips that follow the stroke, a little randomness; size, opacity, flow, hardness, smoothing; pen pressure for size and/or flow; the pen's eraser end erases |
 | ✋ Moving around | Zoom at the cursor, pan, rotate and mirror the view, fit and 100 %; a bar under the canvas with zoom presets and the picture's size and colour profile; a Navigator (the whole picture, click to go there) and a Histogram |
-| 🥞 Layers | Add, duplicate, delete, reorder, hide, rename; opacity; 13 blend modes (multiply, screen, overlay…); lock transparency or pixels; merge down; flatten |
+| 🥞 Layers | Add, duplicate, delete, hide, rename; drag to reorder or into and out of groups; opacity; 13 blend modes (multiply, screen, overlay…); lock transparency or pixels; merge down; flatten |
 | ⬚ Selections | Rectangle, ellipse, lasso, polygon lasso, magic wand; add / subtract / intersect; select all, invert, feather, grow, shrink. Painting stays inside the selection. Delete, fill, cut, copy and paste (also images from other apps), mask from selection |
 | ✋ Move & transform | Click a layer on the canvas to grab it, move it (Ctrl: straight line, Alt: precise, arrow keys nudge); free transform: scale, rotate, skew, distort, perspective, with a live preview; nothing is lost past the canvas edge; crop tool, crop to selection, canvas size, image size, rotate and flip the canvas |
 | 🎚️ Adjustment layers | Levels, curves, hue/saturation, exposure, colour balance, brightness/contrast, invert, as layers you can change, hide or mask any time: your pixels are never touched |
@@ -105,7 +105,7 @@ No phone? No problem. BadPIX works perfectly fine without it.
 | 🎨 Colour | Colour square, hue strip, hex code, recent colours, pick a colour from the picture (Alt or right-click) |
 | 📂 Files | Open PNG, JPEG, TIFF, BMP, GIF, WebP and anything else Windows can read; export PNG, JPEG, TIFF, BMP |
 | 🖊️ Pen check | A diagnostics panel that shows what your pen really reports (pressure, tilt, samples per second) |
-| 🪟 Your workspace | Panels you can drag around: tab them together, dock them left, right or bottom, or pull them out into their own window. Every command is in a searchable list (Ctrl+Shift+P). A Settings window (Ctrl+,) with search: accent colour (BadPIX red, BadCUT purple or your own), pen pressure feel, undo memory, colour options, and every shortcut |
+| 🪟 Your workspace | Panels you drag by their tabs: put them together as tabs, stack them, dock them left, right or bottom, pull them out into their own window and drop them back in. Every command is in a searchable list (Ctrl+Shift+P). A Settings window (Ctrl+,) with search: accent colour (BadPIX red, BadCUT purple or your own), pen pressure feel, undo memory, colour options, and every shortcut |
 
 **Not yet (and not faked):** text, the phone app. WinTab support exists but hasn't met a real WinTab
 driver yet.

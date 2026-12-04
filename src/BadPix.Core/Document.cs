@@ -67,6 +67,8 @@ public sealed class Document
 
     /// <summary>The list <paramref name="l"/> sits in (its group's children, or the top level).</summary>
     internal List<Layer> SiblingsOf(Layer l) => ParentOf(l)?.ChildList ?? _layers;
+    /// <summary>A group's children, or the top level for null (bottom first).</summary>
+    internal List<Layer> ListOf(Layer? group) => group?.ChildList ?? _layers;
 
     /// <summary>How many groups contain <paramref name="l"/> (0 at the top level).</summary>
     public int DepthOf(Layer l)

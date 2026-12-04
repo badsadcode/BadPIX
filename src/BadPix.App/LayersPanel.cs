@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using BadPix.Canvas;
 using BadPix.Core;
 
@@ -24,6 +25,12 @@ public sealed class LayersPanel : StackPanel
     private readonly ToggleButton _lockAlpha = Toggle("layer.lockAlpha", "Lock transparency: paint only where there's already something");
     private readonly ToggleButton _lockPixels = Toggle("layer.lockPixels", "Lock pixels: no painting on this layer");
     private readonly StackPanel _rows = new();
+    private readonly Grid _rowsHost = new() { Background = Brushes.Transparent };
+    private readonly System.Windows.Controls.Canvas _dropMarks = new() { IsHitTestVisible = false };
+    private readonly Rectangle _dropLine = new() { Height = 3, RadiusX = 1.5, RadiusY = 1.5, Visibility = Visibility.Collapsed };
+    private readonly Rectangle _dropBox = new() { StrokeThickness = 2, RadiusX = 3, RadiusY = 3, Visibility = Visibility.Collapsed };
+    /// <summary>The rows on screen, top first, with their layers (for drag and drop).</summary>
+    private readonly List<(FrameworkElement Row, Layer Layer, int Depth)> _rowMap = [];
     private readonly Dictionary<Layer, Image> _thumbs = [];
     private CanvasController? _canvas;
     private bool _syncing;
@@ -45,8 +52,15 @@ public sealed class LayersPanel : StackPanel
         Children.Add(new Border
         {
             BorderBrush = Brush("BorderBrush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Background = Brush("Bg0"),
-            Child = new ScrollViewer { MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _rows },
+            Child = new ScrollViewer { MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _rowsHost },
         });
+        _rowsHost.Children.Add(_rows);
+        _rowsHost.Children.Add(_dropMarks);
+        _dropLine.SetResourceReference(Shape.FillProperty, "Accent");
+        _dropBox.SetResourceReference(Shape.StrokeProperty, "Accent");
+        _dropMarks.Children.Add(_dropLine);
+        _dropMarks.Children.Add(_dropBox);
+        AttachLayerDrag();
 
         var buttons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };   // wraps in a narrow panel instead of cutting buttons off
         buttons.Children.Add(Button("layer.new", "New layer (Ctrl+Shift+N)", () => Run(d => LayerOps.Add(d))));
@@ -159,6 +173,7 @@ public sealed class LayersPanel : StackPanel
         _syncing = false;
 
         _rows.Children.Clear();
+        _rowMap.Clear();
         _thumbs.Clear();
         _maskThumbs.Clear();
         AddRows(doc, doc.Layers, 0, active);
@@ -171,7 +186,9 @@ public sealed class LayersPanel : StackPanel
         for (int i = list.Count - 1; i >= 0; i--)
         {
             var l = list[i];
-            _rows.Children.Add(Row(doc, l, l == active, depth));
+            var row = Row(doc, l, l == active, depth);
+            _rows.Children.Add(row);
+            _rowMap.Add((row, l, depth));
             if (l.IsGroup && !l.Collapsed) AddRows(doc, l.Children, depth + 1, active);
         }
     }
@@ -288,6 +305,112 @@ public sealed class LayersPanel : StackPanel
         };
         grid.ToolTip = "Double-click to rename";
         return new Border { Child = grid, BorderBrush = Brush("BorderBrush"), BorderThickness = new Thickness(0, 0, 0, 1) };
+    }
+
+    // ------------------------------------------------------------------ drag and drop
+
+    /// <summary>
+    /// Drag a row to move the layer: a line shows where it lands (between rows, indented to the level it would join), a
+    /// box around a group means "into this group, on top". Esc cancels. One undoable step.
+    /// </summary>
+    private void AttachLayerDrag()
+    {
+        Layer? dragged = null;
+        Point start = default;
+        bool dragging = false;
+        void End()
+        {
+            dragging = false;
+            dragged = null;
+            Mouse.OverrideCursor = null;
+            _dropLine.Visibility = _dropBox.Visibility = Visibility.Collapsed;
+            if (_rowsHost.IsMouseCaptured) _rowsHost.ReleaseMouseCapture();
+        }
+        _rowsHost.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            var p = e.GetPosition(_rowsHost);
+            dragged = RowAt(p.Y)?.Layer;
+            start = p;
+        };
+        _rowsHost.PreviewMouseMove += (_, e) =>
+        {
+            if (dragged == null || _canvas == null) return;
+            if (e.LeftButton != MouseButtonState.Pressed || Keyboard.IsKeyDown(Key.Escape)) { End(); return; }
+            var p = e.GetPosition(_rowsHost);
+            if (!dragging)
+            {
+                if (Math.Abs(p.Y - start.Y) < 6) return;
+                dragging = true;
+                _rowsHost.CaptureMouse();
+                Mouse.OverrideCursor = Cursors.SizeNS;
+            }
+            ShowDrop(DropAt(_canvas.Document, dragged, p.Y));
+        };
+        _rowsHost.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (!dragging || dragged == null || _canvas == null) { dragged = null; return; }
+            e.Handled = true;
+            var layer = dragged;
+            var t = DropAt(_canvas.Document, layer, e.GetPosition(_rowsHost).Y);
+            End();
+            if (t is { } drop) _canvas.Apply(LayerOps.MoveTo(_canvas.Document, layer, drop.Group, drop.Index));
+        };
+        _rowsHost.LostMouseCapture += (_, _) => { if (dragging) End(); };
+    }
+
+    private (FrameworkElement Row, Layer Layer, int Depth, Rect Bounds)? RowAt(double y)
+    {
+        foreach (var (row, layer, depth) in _rowMap)
+        {
+            var b = row.TransformToAncestor(_rowsHost).TransformBounds(new Rect(row.RenderSize));
+            if (y >= b.Top && y < b.Bottom) return (row, layer, depth, b);
+        }
+        return null;
+    }
+
+    /// <summary>A place in the tree: into <see cref="Group"/> (null: top level) at <see cref="Index"/>, and how to show it.</summary>
+    private readonly record struct LayerDrop(Layer? Group, int Index, double LineY, int Depth, Rect? Box);
+
+    private LayerDrop? DropAt(Document doc, Layer dragged, double y)
+    {
+        LayerDrop? d;
+        if (_rowMap.Count == 0) return null;
+        var first = _rowMap[0].Row.TransformToAncestor(_rowsHost).TransformBounds(new Rect(_rowMap[0].Row.RenderSize));
+        if (y < first.Top) d = new LayerDrop(null, doc.Layers.Count, first.Top, 0, null);
+        else if (RowAt(y) is not { } hit)
+        {
+            var last = _rowMap[^1].Row.TransformToAncestor(_rowsHost).TransformBounds(new Rect(_rowMap[^1].Row.RenderSize));
+            d = new LayerDrop(null, 0, last.Bottom, 0, null);
+        }
+        else
+        {
+            var (_, l, depth, b) = hit;
+            var parent = doc.ParentOf(l);
+            int i = doc.IndexOf(l);
+            double f = (y - b.Top) / b.Height;
+            if (l.IsGroup && f > 0.25 && f < 0.75) d = new LayerDrop(l, l.Children.Count, 0, depth + 1, b);
+            else if (f < 0.5) d = new LayerDrop(parent, i + 1, b.Top, depth, null);
+            else if (l.IsGroup && !l.Collapsed && l.Children.Count > 0) d = new LayerDrop(l, l.Children.Count, b.Bottom, depth + 1, null);   // just under an open group: its top
+            else d = new LayerDrop(parent, i, b.Bottom, depth, null);
+        }
+        return LayerOps.CanMoveInto(doc, dragged, d.Value.Group) ? d : null;
+    }
+
+    private void ShowDrop(LayerDrop? d)
+    {
+        _dropLine.Visibility = _dropBox.Visibility = Visibility.Collapsed;
+        if (d is not { } drop) return;
+        if (drop.Box is { } box)
+        {
+            System.Windows.Controls.Canvas.SetLeft(_dropBox, box.Left + 1); System.Windows.Controls.Canvas.SetTop(_dropBox, box.Top + 1);
+            _dropBox.Width = Math.Max(0, box.Width - 2); _dropBox.Height = Math.Max(0, box.Height - 2);
+            _dropBox.Visibility = Visibility.Visible;
+            return;
+        }
+        double left = 30 + drop.Depth * 14;
+        System.Windows.Controls.Canvas.SetLeft(_dropLine, left); System.Windows.Controls.Canvas.SetTop(_dropLine, drop.LineY - 1.5);
+        _dropLine.Width = Math.Max(20, _rowsHost.ActualWidth - left - 6);
+        _dropLine.Visibility = Visibility.Visible;
     }
 
     private void BeginRename(Grid grid, TextBlock name, Document doc, Layer layer)
