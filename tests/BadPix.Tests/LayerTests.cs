@@ -67,7 +67,7 @@ public class LayerTests
         doc.History.Push(LayerOps.SetProperties(doc, doc.Layers[2], "Hide", l => l.Visible = false)!);
         doc.History.Push(LayerOps.SetProperties(doc, doc.Layers[1], "Opacity", l => l.Opacity = 0.25f)!);
         g.SyncLayers();
-        Assert.Equal(ReferenceCompositor.Composite(doc), g.ReadComposite());
+        AssertClose(ReferenceCompositor.Composite(doc), g.ReadComposite());
     }
 
     [Fact]
@@ -84,22 +84,22 @@ public class LayerTests
         g.AddDabs([new Dab(100, 100, 15, 1, 1)]);
         var (layer, _, tiles) = g.CommitStroke();
         Assert.Same(doc.Layers[1], layer);
-        foreach (var (k, px) in tiles) layer!.Tiles.Set(k, TileData.Wrap(px));
+        foreach (var (k, px) in tiles) layer!.Tiles.Set(k, TileData.FromBytes(px));
         Assert.Same(bottomTile, bottom.Tiles.Get(new TileKey(0, 0)));
-        Assert.Equal(255, Document.PixelOf(doc.Layers[1], 100, 100).R);
-        Assert.Equal(ReferenceCompositor.Composite(doc), g.ReadComposite());
+        Assert.Equal(255, Eight.PixelOf(doc.Layers[1], 100, 100).R);
+        AssertClose(ReferenceCompositor.Composite(doc), g.ReadComposite());
     }
 
     [Fact]
     public void Alpha_lock_recolours_but_keeps_transparency()
     {
         var doc = Document.CreateBlank(256, 256, null);
-        doc.ActiveLayer.Tiles.Set(new TileKey(0, 0), TileData.Solid(0, 255, 0, 128));
+        doc.ActiveLayer.Tiles.Set(new TileKey(0, 0), Eight.Solid(0, 255, 0, 128));
         doc.ActiveLayer.LockAlpha = true;
         var s = new ReferenceStroke(doc, new BrushSettings { Size = 40, Color = (255, 0, 0), Hardness = 1 });
         s.Apply(new Dab(50, 50, 20, 1, 1));
         s.Commit("Brush");
-        var (b, g, r, a) = Document.PixelOf(doc.ActiveLayer, 50, 50);
+        var (b, g, r, a) = Eight.PixelOf(doc.ActiveLayer, 50, 50);
         Assert.Equal((0, 0, 255, 128), (b, g, r, a)); // red now, still half transparent
     }
 
@@ -161,5 +161,12 @@ public class LayerTests
         doc.History.Push(LayerOps.Add(doc));
         doc.ActiveLayer.Visible = false;
         Assert.Null(LayerOps.MergeDown(doc));
+    }
+
+    /// <summary>GPU and CPU round at 16 bits before 8, so a value on an 8-bit rounding boundary may land either way.</summary>
+    private static void AssertClose(byte[] expected, byte[] actual)
+    {
+        Assert.Equal(expected.Length, actual.Length);
+        for (int i = 0; i < expected.Length; i++) Assert.InRange(actual[i] - expected[i], -1, 1);
     }
 }

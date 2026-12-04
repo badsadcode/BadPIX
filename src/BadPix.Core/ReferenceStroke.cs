@@ -43,16 +43,16 @@ public sealed class ReferenceStroke(Document doc, Layer layer, BrushSettings bru
         {
             var sel = selection?.Values(key);
             var old = target.Get(key);
-            var px = new byte[Tile.ByteCount];
-            if (old != null) old.Pixels.CopyTo(px);
-            else if (target.WhiteByDefault) px.AsSpan().Fill(255);
+            var px = new ushort[Tile.Values];
+            if (old != null) old.Values.CopyTo(px);
+            else if (target.WhiteByDefault) px.AsSpan().Fill(Px.Max);
             for (int i = 0; i < strokeMask.Length; i++)
             {
                 float sa = strokeMask[i] * brush.Opacity * (sel != null ? sel[i] / 255f : 1f); // painting stays inside the selection
                 if (sa <= 0) continue;
                 int o = i * 4;
-                var (r, g, b, a) = BrushMath.Merge(px[o + 2] / 255f, px[o + 1] / 255f, px[o] / 255f, px[o + 3] / 255f, sa, brush.Mode, cr, cg, cb, lockAlpha);
-                px[o] = BrushMath.ToByte(b); px[o + 1] = BrushMath.ToByte(g); px[o + 2] = BrushMath.ToByte(r); px[o + 3] = BrushMath.ToByte(a);
+                var (r, g, b, a) = BrushMath.Merge(Px.F(px[o]), Px.F(px[o + 1]), Px.F(px[o + 2]), Px.F(px[o + 3]), sa, brush.Mode, cr, cg, cb, lockAlpha);
+                px[o] = Px.Q(r); px[o + 1] = Px.Q(g); px[o + 2] = Px.Q(b); px[o + 3] = Px.Q(a);
             }
             target.Set(key, TileData.Wrap(px));
             changes.Add(new TileChange(layer, key, old, target.Get(key), mask));

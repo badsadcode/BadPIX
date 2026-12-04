@@ -454,7 +454,7 @@ immutable CPU tiles with tile-reference undo, WIC import/export, CPU reference b
 
 Differences from the plan, on purpose and temporary:
 
-* **8-bit only.** 16-bit and float storage arrive with layers (increment 2). 16-bit files open as 8-bit, with a note.
+* **8-bit only** (at the time; superseded by increment 4b: 16 bits per channel throughout).
 * **Shaders compile at start-up** (d3dcompiler_47, part of Windows) instead of at build time; a few ms. Moving to
   build-time compilation is still planned.
 * **At most 2048 tiles per document** (one D3D11 texture array; roughly 11500×11500 px). Tile streaming / several
@@ -613,3 +613,23 @@ when the window moves, resizes or activates. The display shader converts the com
 `DisplayColorTests`. Overlays (ants, brush ring, outlines) are not converted. Not yet: 16-bit (4b), soft-proofing,
 look-up-table monitor profiles (they fall back to sRGB with a notice), colour management of the WPF panels (the colour
 picker shows document values unconverted).
+
+## Implementation status (increment 4b: 16 bits per channel, 2026-12-04)
+
+**Decision (deviates from §5.3's per-document precision table):** every tile is `R16G16B16A16_UNORM`-shaped, RGBA,
+16 bits per channel, straight alpha, always. There is no 8-bit document mode: one pixel format means one code path for
+every pixel operation (compositor, resampling, brushes, masks, selections' storage, files, colour conversion), at the
+cost of twice the memory (a full 2560 × 1440 layer ≈ 30 MB). 8-bit exists only at the edges: opening 8-bit files
+(expanded exactly, ×257), the clipboard for other programs, JPEG/BMP and 8-bit PNG/TIFF exports, thumbnails, the colour
+picker, and the magic wand's tolerance. Float and HDR storage (§5.3 rows 3–4) remain future work.
+
+* `Tile` / `TileData`: `ushort` values, `Tile.Index(x, y)`, `Bytes` for the GPU and files (little-endian, as the GPU
+  format). `Px` converts (From8 ×257, To8 rounded, Q from floats).
+* GPU: pages, the brush scratch tile and the composite are R16G16B16A16_UNorm (the composite too, so exports, flatten
+  and copy-merged read 16 bits back: `ReadComposite16`). The selection texture stays R8 (selections keep 0..255).
+* Files: `.badpix` format 5 stores tile chunks version 2 (RGBA16); chunk version 1 (BGRA8, formats ≤ 4) still reads.
+  Images open as Rgba64 when deeper than 8 bits; export offers "PNG/TIFF, 16 bits per channel".
+* Colour conversion has a 16-bit path (`ColorTransform.ApplyRgba16`, a 65536-entry decode table made on first use):
+  an sRGB → Adobe RGB → sRGB round trip that lost up to 12 levels at 8 bits now stays within one 8-bit level.
+* Tests state expectations in 8-bit where that's natural, through `tests/Eight.cs`; `SixteenBitTests` check that the
+  extra bits are real (exports value for value, GPU composite with > 256 levels matching the CPU within 64/65535).

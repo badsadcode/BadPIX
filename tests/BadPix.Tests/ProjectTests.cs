@@ -25,7 +25,7 @@ public class ProjectTests
         ink.Blend = BlendMode.Multiply; ink.Opacity = 0.65f; ink.LockAlpha = true;
         doc.History.Push(LayerOps.Add(doc, "Hidden ideas"));
         doc.ActiveLayer.Visible = false;
-        doc.ActiveLayer.Tiles.Set(new TileKey(2, 1), TileData.Solid(1, 2, 3, 200));
+        doc.ActiveLayer.Tiles.Set(new TileKey(2, 1), Eight.Solid(1, 2, 3, 200));
         doc.ActiveLayer = ink;
         return doc;
     }

@@ -70,38 +70,38 @@ public readonly record struct Homography(double A, double B, double C, double D,
 /// </summary>
 public static class Resample
 {
-    /// <summary>A straight-alpha BGRA pixel of a tile set (outside stored tiles or outside <paramref name="b"/>: the default).</summary>
-    private static (float B, float G, float R, float A) Texel(TileSet tiles, int x, int y, PixelRect b)
+    /// <summary>A straight-alpha RGBA pixel of a tile set, 0..1 (outside stored tiles or outside <paramref name="b"/>: the default).</summary>
+    private static (float R, float G, float B, float A) Texel(TileSet tiles, int x, int y, PixelRect b)
     {
         if (!b.Contains(x, y)) return tiles.WhiteByDefault ? (1, 1, 1, 1) : (0, 0, 0, 0);
         int tx = Tile.Of(x), ty = Tile.Of(y);
         var t = tiles.Get(new TileKey(tx, ty));
         if (t == null) return tiles.WhiteByDefault ? (1, 1, 1, 1) : (0, 0, 0, 0);
-        int i = (y - ty * Tile.Size) * Tile.Stride + (x - tx * Tile.Size) * 4;
-        var p = t.Pixels;
-        return (p[i] / 255f, p[i + 1] / 255f, p[i + 2] / 255f, p[i + 3] / 255f);
+        int i = Tile.Index(x - tx * Tile.Size, y - ty * Tile.Size);
+        var p = t.Values;
+        return (Px.F(p[i]), Px.F(p[i + 1]), Px.F(p[i + 2]), Px.F(p[i + 3]));
     }
 
     /// <summary>Bilinear sample at document point (sx, sy) (pixel centres at +0.5), premultiplied, returned straight.</summary>
-    public static (float B, float G, float R, float A) Bilinear(TileSet tiles, double sx, double sy, int w, int h) =>
+    public static (float R, float G, float B, float A) Bilinear(TileSet tiles, double sx, double sy, int w, int h) =>
         Bilinear(tiles, sx, sy, PixelRect.Canvas(w, h));
 
     /// <summary>Bilinear sample; pixels outside <paramref name="b"/> count as the default.</summary>
-    public static (float B, float G, float R, float A) Bilinear(TileSet tiles, double sx, double sy, PixelRect b)
+    public static (float R, float G, float B, float A) Bilinear(TileSet tiles, double sx, double sy, PixelRect b)
     {
         double fx = sx - 0.5, fy = sy - 0.5;
         int x0 = (int)Math.Floor(fx), y0 = (int)Math.Floor(fy);
         float tx = (float)(fx - x0), ty = (float)(fy - y0);
-        float pb = 0, pg = 0, pr = 0, pa = 0;
-        void Acc((float B, float G, float R, float A) c, float wgt)
+        float pr = 0, pg = 0, pb = 0, pa = 0;
+        void Acc((float R, float G, float B, float A) c, float wgt)
         {
-            pb += c.B * c.A * wgt; pg += c.G * c.A * wgt; pr += c.R * c.A * wgt; pa += c.A * wgt;
+            pr += c.R * c.A * wgt; pg += c.G * c.A * wgt; pb += c.B * c.A * wgt; pa += c.A * wgt;
         }
         Acc(Texel(tiles, x0, y0, b), (1 - tx) * (1 - ty));
         Acc(Texel(tiles, x0 + 1, y0, b), tx * (1 - ty));
         Acc(Texel(tiles, x0, y0 + 1, b), (1 - tx) * ty);
         Acc(Texel(tiles, x0 + 1, y0 + 1, b), tx * ty);
-        return pa <= 0 ? (0, 0, 0, 0) : (pb / pa, pg / pa, pr / pa, pa);
+        return pa <= 0 ? (0, 0, 0, 0) : (pr / pa, pg / pa, pb / pa, pa);
     }
 
     /// <summary>
@@ -133,8 +133,8 @@ public static class Resample
         for (int ty = Tile.Of(dy0); ty <= Tile.Of(dy1); ty++)
         for (int tx = Tile.Of(dx0); tx <= Tile.Of(dx1); tx++)
         {
-            var px = new byte[Tile.ByteCount];
-            if (src.WhiteByDefault) px.AsSpan().Fill(255);
+            var px = new ushort[Tile.Values];
+            if (src.WhiteByDefault) px.AsSpan().Fill(Px.Max);
             for (int y = 0; y < Tile.Size; y++)
             {
                 int dy = ty * Tile.Size + y;
@@ -145,8 +145,8 @@ public static class Resample
                     if (dx < dx0 || dx > dx1) continue;
                     var (sx, sy) = inv.Apply(dx + 0.5, dy + 0.5);
                     var c = exact ? Texel(src, (int)Math.Floor(sx), (int)Math.Floor(sy), from) : Bilinear(src, sx, sy, from);
-                    int o = y * Tile.Stride + x * 4;
-                    px[o] = BrushMath.ToByte(c.B); px[o + 1] = BrushMath.ToByte(c.G); px[o + 2] = BrushMath.ToByte(c.R); px[o + 3] = BrushMath.ToByte(c.A);
+                    int o = Tile.Index(x, y);
+                    px[o] = Px.Q(c.R); px[o + 1] = Px.Q(c.G); px[o + 2] = Px.Q(c.B); px[o + 3] = Px.Q(c.A);
                 }
             }
             result[new TileKey(tx, ty)] = TileData.Wrap(px);
@@ -175,11 +175,11 @@ public static class Resample
         int x0 = int.MaxValue, y0 = int.MaxValue, x1 = int.MinValue, y1 = int.MinValue;
         foreach (var (k, t) in tiles.Tiles)
         {
-            var p = t.Pixels;
+            var p = t.Values;
             for (int y = 0; y < Tile.Size; y++)
             for (int x = 0; x < Tile.Size; x++)
             {
-                if (p[y * Tile.Stride + x * 4 + 3] == 0) continue;
+                if (p[Tile.Index(x, y) + 3] == 0) continue;
                 int dx = k.X * Tile.Size + x, dy = k.Y * Tile.Size + y;
                 if (!b.Contains(dx, dy)) continue;
                 if (dx < x0) x0 = dx; if (dy < y0) y0 = dy; if (dx > x1) x1 = dx; if (dy > y1) y1 = dy;
@@ -190,24 +190,24 @@ public static class Resample
 
     // ------------------------------------------------------------------ whole-buffer helpers (canvas operations)
 
-    /// <summary>A tile set as one BGRA buffer (w×h), the default filling empty areas.</summary>
-    public static byte[] ToBuffer(TileSet tiles, int w, int h)
+    /// <summary>A tile set as one RGBA16 buffer (w×h), the default filling empty areas.</summary>
+    public static ushort[] ToBuffer(TileSet tiles, int w, int h)
     {
-        var dst = new byte[checked(w * h * 4)];
-        if (tiles.WhiteByDefault) dst.AsSpan().Fill(255);
+        var dst = new ushort[checked(w * h * 4)];
+        if (tiles.WhiteByDefault) dst.AsSpan().Fill(Px.Max);
         foreach (var (k, t) in tiles.Tiles)
         {
             if (k.X < 0 || k.Y < 0) continue;  // beyond the canvas (kept by layer moves): not part of the picture
             int x0 = k.X * Tile.Size, y0 = k.Y * Tile.Size;
             int cw = Math.Min(Tile.Size, w - x0), ch = Math.Min(Tile.Size, h - y0);
             if (cw <= 0 || ch <= 0) continue;
-            for (int y = 0; y < ch; y++) t.Pixels.Slice(y * Tile.Stride, cw * 4).CopyTo(dst.AsSpan(((y0 + y) * w + x0) * 4, cw * 4));
+            for (int y = 0; y < ch; y++) t.Values.Slice(y * Tile.RowValues, cw * 4).CopyTo(dst.AsSpan(((y0 + y) * w + x0) * 4, cw * 4));
         }
         return dst;
     }
 
-    /// <summary>Replaces a tile set's contents with a w×h BGRA buffer (tiles equal to the default are dropped).</summary>
-    public static Dictionary<TileKey, TileData?> FromBuffer(byte[] buf, int w, int h, bool whiteDefault)
+    /// <summary>Replaces a tile set's contents with a w×h RGBA16 buffer (tiles equal to the default are dropped).</summary>
+    public static Dictionary<TileKey, TileData?> FromBuffer(ushort[] buf, int w, int h, bool whiteDefault)
     {
         var result = new Dictionary<TileKey, TileData?>();
         for (int ty = 0; ty < Tile.CountFor(h); ty++)
@@ -215,35 +215,35 @@ public static class Resample
         {
             int x0 = tx * Tile.Size, y0 = ty * Tile.Size;
             int cw = Math.Min(Tile.Size, w - x0), ch = Math.Min(Tile.Size, h - y0);
-            var px = new byte[Tile.ByteCount];
-            if (whiteDefault) px.AsSpan().Fill(255);
-            for (int y = 0; y < ch; y++) buf.AsSpan(((y0 + y) * w + x0) * 4, cw * 4).CopyTo(px.AsSpan(y * Tile.Stride, cw * 4));
+            var px = new ushort[Tile.Values];
+            if (whiteDefault) px.AsSpan().Fill(Px.Max);
+            for (int y = 0; y < ch; y++) buf.AsSpan(((y0 + y) * w + x0) * 4, cw * 4).CopyTo(px.AsSpan(y * Tile.RowValues, cw * 4));
             result[new TileKey(tx, ty)] = TileData.Wrap(px);
         }
         return result;
     }
 
     /// <summary>
-    /// Resizes a BGRA buffer with a separable tent filter on premultiplied values: bilinear when enlarging, an area
+    /// Resizes an RGBA16 buffer with a separable tent filter on premultiplied values: bilinear when enlarging, an area
     /// average (no aliasing) when shrinking.
     /// </summary>
-    public static byte[] Resize(byte[] src, int w, int h, int nw, int nh)
+    public static ushort[] Resize(ushort[] src, int w, int h, int nw, int nh)
     {
         var pre = new float[w * h * 4];
         for (int i = 0; i < w * h; i++)
         {
-            float a = src[i * 4 + 3] / 255f;
-            pre[i * 4] = src[i * 4] / 255f * a; pre[i * 4 + 1] = src[i * 4 + 1] / 255f * a; pre[i * 4 + 2] = src[i * 4 + 2] / 255f * a; pre[i * 4 + 3] = a;
+            float a = Px.F(src[i * 4 + 3]);
+            pre[i * 4] = Px.F(src[i * 4]) * a; pre[i * 4 + 1] = Px.F(src[i * 4 + 1]) * a; pre[i * 4 + 2] = Px.F(src[i * 4 + 2]) * a; pre[i * 4 + 3] = a;
         }
         var horiz = Pass(pre, w, h, nw, horizontal: true);
         var both = Pass(horiz, nw, h, nh, horizontal: false);
-        var dst = new byte[nw * nh * 4];
+        var dst = new ushort[nw * nh * 4];
         for (int i = 0; i < nw * nh; i++)
         {
             float a = both[i * 4 + 3];
             if (a <= 0) continue;
-            dst[i * 4] = BrushMath.ToByte(both[i * 4] / a); dst[i * 4 + 1] = BrushMath.ToByte(both[i * 4 + 1] / a);
-            dst[i * 4 + 2] = BrushMath.ToByte(both[i * 4 + 2] / a); dst[i * 4 + 3] = BrushMath.ToByte(a);
+            dst[i * 4] = Px.Q(both[i * 4] / a); dst[i * 4 + 1] = Px.Q(both[i * 4 + 1] / a);
+            dst[i * 4 + 2] = Px.Q(both[i * 4 + 2] / a); dst[i * 4 + 3] = Px.Q(a);
         }
         return dst;
     }

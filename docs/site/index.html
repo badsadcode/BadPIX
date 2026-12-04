@@ -340,8 +340,8 @@
       <div class="stop reveal"><div class="dot">1</div><h3>The canvas</h3><p>Open a picture, paint on it with pressure, zoom, undo.</p><span class="st">First version works</span></div>
       <div class="stop reveal"><div class="dot">2</div><h3>Layers</h3><p>Stack things, hide things, save your work.</p><span class="st">First version works</span></div>
       <div class="stop reveal"><div class="dot">3</div><h3>Cut &amp; tweak</h3><p>Cut out, move, rotate, adjust colours.</p><span class="st">First version works</span></div>
-      <div class="stop next reveal"><span class="here">you are here ↓</span><div class="dot">4</div><h3>True colours</h3><p>The same colours on every screen and in every export.</p><span class="st">Profiles work · 16-bit next</span></div>
-      <div class="stop reveal"><div class="dot">5</div><h3>Everything else</h3><p>Photo magic, fancy brushes, text, game art, the phone app.</p><span class="st">Growing</span></div>
+      <div class="stop reveal"><div class="dot">4</div><h3>True colours</h3><p>The same colours on every screen and in every export.</p><span class="st">First version works</span></div>
+      <div class="stop next reveal"><span class="here">you are here ↓</span><div class="dot">5</div><h3>Everything else</h3><p>Photo magic, fancy brushes, text, game art, the phone app.</p><span class="st">Growing</span></div>
     </div>
     <p class="honest reveal">Want to watch it happen? <a href="https://github.com/badsadcode/BadPIX">Star the project on GitHub</a>. Every real step lands there, screenshots included.</p>
   </div>
@@ -497,6 +497,19 @@
             <figure class="app"><img src="img/devlog/nerah-colour.webp" alt="BadPIX showing a close-up of Nerah, a woman in a dark hood with a glowing red cybernetic eye; the status bar says sRGB on the left and screen: DELL P2714H Color Profile on the right" loading="lazy"><figcaption>Nerah on the DELL monitor. Bottom right: BadPIX found the monitor's colour profile and corrects for it.</figcaption></figure>
           </div>
           <div class="blooper"><b>Blooper:</b> Windows quietly "helped" by converting colours while opening files, the WebP decoder tried to read a file after we'd closed it, and one test believed you can squeeze colours into a bigger box and back without losing any. You can't, not with 256 steps per colour. Which is exactly why part two is 16-bit.</div>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#14</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>65,536 shades of grey (and every other colour)</h3>
+          <p>Until now BadPIX stored 256 steps per colour, like most pictures on the internet. That's fine until you push a picture hard: pull the shadows up and the smooth dark fades break into stripes, because there were only a handful of steps in there to begin with. Now every pixel has 65,536 steps per colour, everywhere, all the time. You don't have to choose anything; it just doesn't run out.</p>
+          <div class="shots">
+            <figure class="app"><img src="img/devlog/nerah-16bit-curves.webp" alt="BadPIX with Nerah in a dark hood, sitting and smiling, the near-black background lifted into misty blue-grey by a steep curve in the Curves panel; the status bar says 16-bit RGBA" loading="lazy"><figcaption>Nerah's very dark portrait under a very steep curve: the smoke behind her was hiding in the black all along.</figcaption></figure>
+          </div>
+          <p>Photos with 16 bits keep them, and you can export PNG and TIFF with 16 bits too. Converting colours between spaces, which lost up to 12 steps last time, now comes back as good as new.</p>
+          <div class="blooper"><b>Blooper:</b> Sage asked Windows to bring the test window to the front. Windows started a second BadPIX instead. Two Nerahs. Nobody was harmed.</div>
         </div>
       </div>
     </div>

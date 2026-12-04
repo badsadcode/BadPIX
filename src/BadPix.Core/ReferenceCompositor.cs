@@ -17,18 +17,15 @@ using Rgba = (float R, float G, float B, float A);
 /// </summary>
 public static class ReferenceCompositor
 {
-    public static (byte B, byte G, byte R, byte A) Pixel(Document doc, int x, int y)
-    {
-        var acc = List(doc.Layers, (0, 0, 0, 0), x, y);
-        return (BrushMath.ToByte(acc.B), BrushMath.ToByte(acc.G), BrushMath.ToByte(acc.R), BrushMath.ToByte(acc.A));
-    }
+    /// <summary>The composited colour at a canvas pixel, 0..1 straight alpha.</summary>
+    public static Rgba Pixel(Document doc, int x, int y) => List(doc.Layers, (0, 0, 0, 0), x, y);
 
     private static Rgba List(IReadOnlyList<Layer> layers, Rgba acc, int x, int y)
     {
         foreach (var l in layers)
         {
             if (!l.Visible) continue;
-            float m = l.HasActiveMask ? l.Mask!.ValueAt(x, y) / 255f : 1f;
+            float m = l.HasActiveMask ? l.Mask!.Value(x, y) : 1f;
             if (l.Adjustment is { } adj)
             {
                 acc = AdjustmentMath.Composite(acc, adj, l.Blend, l.Opacity * m);
@@ -40,25 +37,47 @@ public static class ReferenceCompositor
             }
             else
             {
-                var (b, g, r, a) = Document.PixelOf(l, x, y);
-                if (a == 0) continue;
-                acc = BlendMath.Over(acc, (r / 255f, g / 255f, b / 255f, a / 255f), l.Blend, l.Opacity * m);
+                var c = Document.PixelF(l, x, y);
+                if (c.A <= 0) continue;
+                acc = BlendMath.Over(acc, c, l.Blend, l.Opacity * m);
             }
         }
         return acc;
     }
 
-    public static byte[] Composite(Document doc)
+    /// <summary>The whole canvas as 16-bit RGBA.</summary>
+    public static ushort[] Composite16(Document doc)
     {
-        var dst = new byte[doc.CheckedBufferSize()];
+        var dst = new ushort[doc.CheckedBufferSize()];
         for (int y = 0; y < doc.Height; y++)
         for (int x = 0; x < doc.Width; x++)
         {
-            var (b, g, r, a) = Pixel(doc, x, y);
+            var c = Pixel(doc, x, y);
             int i = (y * doc.Width + x) * 4;
-            dst[i] = b; dst[i + 1] = g; dst[i + 2] = r; dst[i + 3] = a;
+            dst[i] = Px.Q(c.R); dst[i + 1] = Px.Q(c.G); dst[i + 2] = Px.Q(c.B); dst[i + 3] = Px.Q(c.A);
         }
         return dst;
+    }
+
+    /// <summary>The whole canvas as 8-bit BGRA (tests and anything that wants 8 bits).</summary>
+    public static byte[] Composite(Document doc) => ToBgra8(Composite16(doc));
+
+    /// <summary>16-bit RGBA → 8-bit BGRA.</summary>
+    public static byte[] ToBgra8(ReadOnlySpan<ushort> rgba)
+    {
+        var o = new byte[rgba.Length];
+        for (int i = 0; i < rgba.Length; i += 4)
+        {
+            o[i] = Px.To8(rgba[i + 2]); o[i + 1] = Px.To8(rgba[i + 1]); o[i + 2] = Px.To8(rgba[i]); o[i + 3] = Px.To8(rgba[i + 3]);
+        }
+        return o;
+    }
+
+    private static Rgba At(ReadOnlySpan<ushort> v, int i) => (Px.F(v[i]), Px.F(v[i + 1]), Px.F(v[i + 2]), Px.F(v[i + 3]));
+
+    private static void Put(Span<ushort> v, int i, Rgba c)
+    {
+        v[i] = Px.Q(c.R); v[i + 1] = Px.Q(c.G); v[i + 2] = Px.Q(c.B); v[i + 3] = Px.Q(c.A);
     }
 
     /// <summary>
@@ -73,16 +92,14 @@ public static class ReferenceCompositor
         {
             var low = lower.Tiles.Get(key);
             var mask = upper.HasActiveMask ? upper.Mask!.Tiles.Get(key) : null;
-            var px = new byte[Tile.ByteCount];
-            low?.Pixels.CopyTo(px);
-            var u = up.Pixels;
+            var px = new ushort[Tile.Values];
+            low?.Values.CopyTo(px);
+            var u = up.Values;
             for (int i = 0; i < px.Length; i += 4)
             {
                 if (u[i + 3] == 0) continue;
-                float m = mask != null ? mask.Pixels[i + 2] / 255f : 1f;
-                var o = BlendMath.Over((px[i + 2] / 255f, px[i + 1] / 255f, px[i] / 255f, px[i + 3] / 255f),
-                    (u[i + 2] / 255f, u[i + 1] / 255f, u[i] / 255f, u[i + 3] / 255f), upper.Blend, upper.Opacity * m);
-                px[i] = BrushMath.ToByte(o.B); px[i + 1] = BrushMath.ToByte(o.G); px[i + 2] = BrushMath.ToByte(o.R); px[i + 3] = BrushMath.ToByte(o.A);
+                float m = mask != null ? Px.F(mask.Values[i]) : 1f;
+                Put(px, i, BlendMath.Over(At(px, i), At(u, i), upper.Blend, upper.Opacity * m));
             }
             result[key] = TileData.Wrap(px);
         }
@@ -99,13 +116,13 @@ public static class ReferenceCompositor
         foreach (var (key, tile) in layer.Tiles.Tiles)
         {
             var m = mask?.Tiles.Get(key);
-            var px = tile.Pixels.ToArray();
+            var px = tile.Values.ToArray();
             for (int i = 0; i < px.Length; i += 4)
             {
                 if (px[i + 3] == 0) continue;
-                float t = opacity * (m != null ? m.Pixels[i + 2] / 255f : 1f);
-                var o = AdjustmentMath.Composite((px[i + 2] / 255f, px[i + 1] / 255f, px[i] / 255f, px[i + 3] / 255f), adj, blend, t);
-                px[i] = BrushMath.ToByte(o.B); px[i + 1] = BrushMath.ToByte(o.G); px[i + 2] = BrushMath.ToByte(o.R);
+                float t = opacity * (m != null ? Px.F(m.Values[i]) : 1f);
+                var o = AdjustmentMath.Composite(At(px, i), adj, blend, t);
+                px[i] = Px.Q(o.R); px[i + 1] = Px.Q(o.G); px[i + 2] = Px.Q(o.B);
             }
             result[key] = TileData.Wrap(px);
         }
@@ -120,9 +137,9 @@ public static class ReferenceCompositor
         foreach (var (key, mask) in layer.Mask.Tiles.Tiles)
         {
             if (layer.Tiles.Get(key) is not { } tile) continue; // nothing to hide there
-            var px = tile.Pixels.ToArray();
-            var m = mask.Pixels;
-            for (int i = 0; i < px.Length; i += 4) px[i + 3] = (byte)((px[i + 3] * m[i + 2] + 127) / 255);
+            var px = tile.Values.ToArray();
+            var m = mask.Values;
+            for (int i = 0; i < px.Length; i += 4) px[i + 3] = (ushort)((px[i + 3] * (uint)m[i] + 32767) / 65535);
             result[key] = TileData.Wrap(px);
         }
         return result;

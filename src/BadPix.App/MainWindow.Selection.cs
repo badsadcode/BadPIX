@@ -60,13 +60,15 @@ public partial class MainWindow
 
     private bool CopyToClipboard(bool merged)
     {
-        var clip = PixelOps.Copy(Doc, merged ? _canvas.ReadComposite() : null);
+        var clip = PixelOps.Copy(Doc, merged ? _canvas.ReadComposite16() : null);
         if (clip == null) { ShowNotice("Nothing to copy there."); return false; }
         _clip = clip;
         _clipProfile = Doc.Profile;
         // Other programs expect sRGB. PNG keeps transparency for apps that read it; the plain bitmap is for everything else.
-        var outside = clip.Bgra;
-        if (!Doc.Profile.IsSrgb) { outside = (byte[])clip.Bgra.Clone(); new ColorTransform(Doc.Profile, ColorProfile.Srgb).ApplyBgra(outside); }
+        // Converted before rounding to 8 bits, so nothing is lost twice.
+        var rgba = clip.Rgba;
+        if (!Doc.Profile.IsSrgb) { rgba = (ushort[])clip.Rgba.Clone(); new ColorTransform(Doc.Profile, ColorProfile.Srgb).ApplyRgba16(rgba); }
+        var outside = ReferenceCompositor.ToBgra8(rgba);
         var bmp = BitmapSource.Create(clip.Width, clip.Height, 96, 96, PixelFormats.Bgra32, null, outside, clip.Width * 4);
         var png = new MemoryStream();
         var enc = new PngBitmapEncoder();
@@ -101,9 +103,9 @@ public partial class MainWindow
         var from = img == _clip ? _clipProfile : ColorProfile.Srgb;
         if (!from.SameAs(Doc.Profile))
         {
-            var px = (byte[])img.Bgra.Clone();
-            new ColorTransform(from, Doc.Profile).ApplyBgra(px);
-            img = img with { Bgra = px };
+            var px = (ushort[])img.Rgba.Clone();
+            new ColorTransform(from, Doc.Profile).ApplyRgba16(px);
+            img = img with { Rgba = px };
         }
         Run(PixelOps.PasteAsLayer(Doc, img));
         ShowNotice(img.Width > Doc.Width || img.Height > Doc.Height
@@ -119,7 +121,7 @@ public partial class MainWindow
         int w = src.PixelWidth, h = src.PixelHeight;
         var px = new byte[w * h * 4];
         src.CopyPixels(px, w * 4, 0);
-        return new ClipImage((Doc.Width - w) / 2, (Doc.Height - h) / 2, w, h, px);
+        return ClipImage.FromBgra8((Doc.Width - w) / 2, (Doc.Height - h) / 2, w, h, px);
     }
 }
 

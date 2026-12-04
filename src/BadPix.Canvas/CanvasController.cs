@@ -241,6 +241,9 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     /// <summary>The full composited image (BGRA8 straight alpha) from the GPU: for export and project previews.</summary>
     public byte[] ReadComposite() => _gpu!.ReadComposite();
 
+    /// <summary>The full composited image as 16-bit RGBA straight alpha (export, flatten, copy merged).</summary>
+    public ushort[] ReadComposite16() => _gpu!.ReadComposite16();
+
     public void CancelStroke()
     {
         if (_drag == Drag.Stroke) _gpu?.CancelStroke();
@@ -387,7 +390,7 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
         foreach (var (k, px) in tiles)
         {
             var before = target.Get(k);
-            target.Set(k, TileData.Wrap(px));
+            target.Set(k, TileData.FromBytes(px));
             var after = target.Get(k);
             if (after == null) _gpu.Upload(layer, k, null, mask); // back to the default (empty / white): free the GPU slot
             changes.Add(new TileChange(layer, k, before, after, mask));
@@ -404,9 +407,9 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     private void Pick(Vector2 screen)
     {
         var d = View.ToDoc(screen);
-        var (b, g, r, a) = Document.PixelAt((int)MathF.Floor(d.X), (int)MathF.Floor(d.Y));
-        if (a == 0) return; // nothing there to pick
-        ColorPicked?.Invoke((r, g, b));
+        var (r, g, b, a) = Document.ColorAt((int)MathF.Floor(d.X), (int)MathF.Floor(d.Y));
+        if (a <= 0) return; // nothing there to pick
+        ColorPicked?.Invoke((BrushMath.ToByte(r), BrushMath.ToByte(g), BrushMath.ToByte(b)));   // the colour picker is 8-bit
     }
 
     // ------------------------------------------------------------------ drawing

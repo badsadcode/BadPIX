@@ -84,7 +84,7 @@ public partial class MainWindow
         c.Add("layer.applyMask", "Apply mask", "Layer", null, () => Run(LayerOps.ApplyMask(D)), () => D.ActiveLayer.Mask != null && D.ActiveLayer.HasPixels);
         c.Add("layer.deleteMask", "Delete mask", "Layer", null, () => Run(LayerOps.DeleteMask(D)), () => D.ActiveLayer.Mask != null);
         c.Add("layer.mergeDown", "Merge down", "Layer", "Ctrl+E", LayerMergeDown);
-        c.Add("layer.flatten", "Flatten image", "Layer", null, () => Run(LayerOps.Flatten(D, _canvas.ReadComposite())));
+        c.Add("layer.flatten", "Flatten image", "Layer", null, () => Run(LayerOps.Flatten(D, _canvas.ReadComposite16())));
         c.Add("layer.moveUp", "Move layer up", "Layer", "Ctrl+]", () => Run(LayerOps.Move(D, +1)));
         c.Add("layer.moveDown", "Move layer down", "Layer", "Ctrl+[", () => Run(LayerOps.Move(D, -1)));
         c.Add("layer.selectAbove", "Select layer above", "Layer", "Alt+]", () => _canvas.SelectRelative(+1));

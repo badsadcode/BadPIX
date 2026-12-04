@@ -178,19 +178,20 @@ public sealed class Document
     // Tiles on the right/bottom edge stick out past the canvas: only the part inside is filled, so the canvas edge is exact.
     private static TileData FilledTile(Document doc, int tx, int ty, (byte R, byte G, byte B) c)
     {
+        ushort r = Px.From8(c.R), g = Px.From8(c.G), b = Px.From8(c.B);
         int w = Math.Min(Tile.Size, doc.Width - tx * Tile.Size), h = Math.Min(Tile.Size, doc.Height - ty * Tile.Size);
-        if (w == Tile.Size && h == Tile.Size) return TileData.Solid(c.B, c.G, c.R, 255);
-        var px = new byte[Tile.ByteCount];
+        if (w == Tile.Size && h == Tile.Size) return TileData.Solid(r, g, b, Px.Max);
+        var px = new ushort[Tile.Values];
         for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
         {
-            int i = y * Tile.Stride + x * 4;
-            px[i] = c.B; px[i + 1] = c.G; px[i + 2] = c.R; px[i + 3] = 255;
+            int i = Tile.Index(x, y);
+            px[i] = r; px[i + 1] = g; px[i + 2] = b; px[i + 3] = Px.Max;
         }
         return TileData.Wrap(px);
     }
 
-    /// <summary>Builds a one-layer document from a BGRA8 straight-alpha buffer (for import).</summary>
+    /// <summary>Builds a one-layer document from an 8-bit BGRA straight-alpha buffer (import, tests).</summary>
     public static Document FromBgra(int width, int height, ReadOnlySpan<byte> bgra, string layerName = "Layer 1")
     {
         var doc = new Document(width, height);
@@ -200,57 +201,94 @@ public sealed class Document
         return doc;
     }
 
+    /// <summary>Builds a one-layer document from a 16-bit RGBA straight-alpha buffer (import).</summary>
+    public static Document FromRgba16(int width, int height, ReadOnlySpan<ushort> rgba, string layerName = "Layer 1")
+    {
+        var doc = new Document(width, height);
+        var layer = new Layer(layerName);
+        LayerFromRgba16(layer.Tiles, width, height, rgba);
+        doc.AddLayerRaw(layer);
+        return doc;
+    }
+
+    /// <summary>Fills a tile set from an 8-bit BGRA buffer (each value expanded exactly to 16 bits).</summary>
     public static void LayerFromBgra(TileSet tiles, int width, int height, ReadOnlySpan<byte> bgra)
     {
         if (bgra.Length != width * height * 4) throw new ArgumentException("Buffer size doesn't match the image size.", nameof(bgra));
+        var rgba = new ushort[bgra.Length];
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            rgba[i] = Px.From8(bgra[i + 2]); rgba[i + 1] = Px.From8(bgra[i + 1]); rgba[i + 2] = Px.From8(bgra[i]); rgba[i + 3] = Px.From8(bgra[i + 3]);
+        }
+        LayerFromRgba16(tiles, width, height, rgba);
+    }
+
+    /// <summary>Fills a tile set from a 16-bit RGBA buffer.</summary>
+    public static void LayerFromRgba16(TileSet tiles, int width, int height, ReadOnlySpan<ushort> rgba)
+    {
+        if (rgba.Length != width * height * 4) throw new ArgumentException("Buffer size doesn't match the image size.", nameof(rgba));
         int tilesX = Tile.CountFor(width), tilesY = Tile.CountFor(height);
         for (int ty = 0; ty < tilesY; ty++)
         for (int tx = 0; tx < tilesX; tx++)
         {
             int x0 = tx * Tile.Size, y0 = ty * Tile.Size;
             int w = Math.Min(Tile.Size, width - x0), h = Math.Min(Tile.Size, height - y0);
-            var px = new byte[Tile.ByteCount];
+            var px = new ushort[Tile.Values];
             for (int y = 0; y < h; y++)
-                bgra.Slice(((y0 + y) * width + x0) * 4, w * 4).CopyTo(px.AsSpan(y * Tile.Stride, w * 4));
+                rgba.Slice(((y0 + y) * width + x0) * 4, w * 4).CopyTo(px.AsSpan(y * Tile.RowValues, w * 4));
             tiles.Set(new TileKey(tx, ty), TileData.Wrap(px));
         }
     }
 
-    /// <summary>One layer's pixels as a single BGRA8 straight-alpha buffer.</summary>
-    public byte[] LayerToBgra(Layer layer)
+    /// <summary>One layer's pixels as a single 16-bit RGBA buffer (the canvas only).</summary>
+    public ushort[] LayerToRgba16(Layer layer)
     {
-        var dst = new byte[CheckedBufferSize()];
+        var dst = new ushort[CheckedBufferSize()];
         foreach (var (key, tile) in layer.Tiles.Tiles)
         {
             if (key.X < 0 || key.Y < 0) continue;  // beyond the canvas: not part of the picture
             int x0 = key.X * Tile.Size, y0 = key.Y * Tile.Size;
             int w = Math.Min(Tile.Size, Width - x0), h = Math.Min(Tile.Size, Height - y0);
             if (w <= 0 || h <= 0) continue;
-            var src = tile.Pixels;
+            var src = tile.Values;
             for (int y = 0; y < h; y++)
-                src.Slice(y * Tile.Stride, w * 4).CopyTo(dst.AsSpan(((y0 + y) * Width + x0) * 4, w * 4));
+                src.Slice(y * Tile.RowValues, w * 4).CopyTo(dst.AsSpan(((y0 + y) * Width + x0) * 4, w * 4));
         }
         return dst;
     }
 
-    /// <summary>The visible image (all layers composited) as one BGRA8 straight-alpha buffer, by the CPU reference.</summary>
+    /// <summary>The visible image (all layers composited) as 8-bit BGRA, by the CPU reference (tests, small jobs).</summary>
     public byte[] ToBgra() => ReferenceCompositor.Composite(this);
+
+    /// <summary>The visible image as 16-bit RGBA, by the CPU reference.</summary>
+    public ushort[] ToRgba16() => ReferenceCompositor.Composite16(this);
 
     /// <summary>The layers that have pixels (no groups), depth first.</summary>
     public IEnumerable<Layer> RasterLayers() => AllLayers().Where(l => l.HasPixels);
 
+    /// <summary>Values in a whole-canvas buffer (4 per pixel), if that fits in one array.</summary>
     internal int CheckedBufferSize() =>
         (long)Width * Height * 4 <= int.MaxValue ? Width * Height * 4 : throw new InvalidOperationException("Image too large for a single buffer.");
 
-    /// <summary>A layer's straight-alpha BGRA pixel at document coordinates (also beyond the canvas), transparent where it has none.</summary>
-    public static (byte B, byte G, byte R, byte A) PixelOf(Layer layer, int x, int y)
+    /// <summary>
+    /// A layer's straight-alpha pixel at document coordinates (also beyond the canvas), 16-bit RGBA; transparent where it
+    /// has none.
+    /// </summary>
+    public static (ushort R, ushort G, ushort B, ushort A) Pixel16(Layer layer, int x, int y)
     {
         int tx = Tile.Of(x), ty = Tile.Of(y);
         var tile = layer.Tiles.Get(new TileKey(tx, ty));
         if (tile == null) return default;
-        int i = (y - ty * Tile.Size) * Tile.Stride + (x - tx * Tile.Size) * 4;
-        var p = tile.Pixels;
+        int i = Tile.Index(x - tx * Tile.Size, y - ty * Tile.Size);
+        var p = tile.Values;
         return (p[i], p[i + 1], p[i + 2], p[i + 3]);
+    }
+
+    /// <summary>The same as 0..1 floats.</summary>
+    public static (float R, float G, float B, float A) PixelF(Layer layer, int x, int y)
+    {
+        var (r, g, b, a) = Pixel16(layer, x, y);
+        return (Px.F(r), Px.F(g), Px.F(b), Px.F(a));
     }
 
     /// <summary>
@@ -265,17 +303,17 @@ public sealed class Document
             {
                 var l = list[i];
                 if (!l.Visible || l.Opacity <= 0) continue;
-                if (l.HasActiveMask && Contains(new TileKey(Tile.Of(x), Tile.Of(y))) && l.Mask!.ValueAt(x, y) == 0) continue;
+                if (l.HasActiveMask && l.Mask!.Value(x, y) <= 0) continue;
                 if (l.IsGroup) { if (Find(l.Children) is { } hit) return hit; continue; }
-                if (l.HasPixels && PixelOf(l, x, y).A > 0) return l;
+                if (l.HasPixels && Pixel16(l, x, y).A > 0) return l;
             }
             return null;
         }
         return Find(_layers);
     }
 
-    /// <summary>The visible (composited) straight-alpha BGRA pixel at document coordinates.</summary>
-    public (byte B, byte G, byte R, byte A) PixelAt(int x, int y)
+    /// <summary>The visible (composited) colour at document coordinates, 0..1 straight alpha (transparent outside).</summary>
+    public (float R, float G, float B, float A) ColorAt(int x, int y)
     {
         if (x < 0 || y < 0 || x >= Width || y >= Height) return default;
         return ReferenceCompositor.Pixel(this, x, y);

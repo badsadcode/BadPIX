@@ -89,7 +89,7 @@ public class OffCanvasTests
         var art = doc.ActiveLayer;
         doc.History.Push(TransformOps.Transform(doc, [art], Homography.Translation(200, 0), "Move", false));
         doc.History.Push(CanvasOps.CanvasSize(doc, W + 200, H, Anchor.Left)!);
-        Assert.Equal(255, ReferenceCompositor.Pixel(doc, W + 150, 10).A);           // was beyond the old right edge
+        Assert.Equal(255, doc.PixelAt(W + 150, 10).A);           // was beyond the old right edge
         doc.History.Push(CanvasOps.Crop(doc, 0, 0, 100, 100));
         Assert.DoesNotContain(art.Tiles.Tiles, t => !doc.Contains(t.Key));
     }
@@ -123,7 +123,7 @@ public class OffCanvasTests
     public void Undoing_a_crop_with_a_gpu_copy_of_the_small_canvas_does_not_crash()
     {
         var doc = Doc();
-        doc.History.Push(PixelOps.PasteAsLayer(doc, new ClipImage(-500, 0, 1400, 100, new byte[1400 * 100 * 4].Select((_, i) => (byte)(i % 4 == 3 ? 255 : 90)).ToArray())));
+        doc.History.Push(PixelOps.PasteAsLayer(doc, ClipImage.FromBgra8(-500, 0, 1400, 100, new byte[1400 * 100 * 4].Select((_, i) => (byte)(i % 4 == 3 ? 255 : 90)).ToArray())));
         doc.History.Push(CanvasOps.Crop(doc, 10, 10, 120, 90));
         var dev = GpuDevice.TryCreate(out var reason, forceWarp: true) ?? throw new InvalidOperationException(reason);
         using (dev)

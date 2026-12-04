@@ -93,9 +93,9 @@ public static class CanvasOps
         int w = doc.Width, h = doc.Height;
         bool swap = turn is CanvasTurn.Rotate90Right or CanvasTurn.Rotate90Left;
         int nw = swap ? h : w, nh = swap ? w : h;
-        byte[] Permute(byte[] src)
+        ushort[] Permute(ushort[] src)
         {
-            var dst = new byte[src.Length];
+            var dst = new ushort[src.Length];
             for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
@@ -107,7 +107,7 @@ public static class CanvasOps
                     CanvasTurn.FlipHorizontal => (w - 1 - x, y),
                     _ => (x, h - 1 - y),
                 };
-                Buffer.BlockCopy(src, (y * w + x) * 4, dst, (ny * nw + nx) * 4, 4);
+                Buffer.BlockCopy(src, (y * w + x) * 8, dst, (ny * nw + nx) * 8, 8);   // one RGBA16 pixel = 8 bytes
             }
             return dst;
         }
@@ -205,14 +205,13 @@ public static class TransformOps
         {
             if (source.Tiles.Get(k) is not { } tile) continue;
             var v = sel.Values(k);
-            var up = new byte[Tile.ByteCount];
-            var down = tile.Pixels.ToArray();
-            tile.Pixels.CopyTo(up);
+            var up = tile.Values.ToArray();
+            var down = tile.Values.ToArray();
             for (int i = 0; i < v.Length; i++)
             {
-                int a = tile.Pixels[i * 4 + 3];
-                up[i * 4 + 3] = (byte)((a * v[i] + 127) / 255);
-                down[i * 4 + 3] = (byte)((a * (255 - v[i]) + 127) / 255);
+                uint a = tile.Values[i * 4 + 3];
+                up[i * 4 + 3] = (ushort)((a * v[i] + 127) / 255);           // selection values are 0..255
+                down[i * 4 + 3] = (ushort)((a * (uint)(255 - v[i]) + 127) / 255);
             }
             floating.Tiles.Set(k, TileData.Wrap(up));
             source.Tiles.Set(k, TileData.Wrap(down));
@@ -237,15 +236,15 @@ public static class TransformOps
         {
             if (up == null) continue;
             var low = f.Source.Tiles.Get(k);
-            var px = new byte[Tile.ByteCount];
-            low?.Pixels.CopyTo(px);
-            var u = up.Pixels;
+            var px = new ushort[Tile.Values];
+            low?.Values.CopyTo(px);
+            var u = up.Values;
             for (int i = 0; i < px.Length; i += 4)
             {
                 if (u[i + 3] == 0) continue;
-                var o = BlendMath.Over((px[i + 2] / 255f, px[i + 1] / 255f, px[i] / 255f, px[i + 3] / 255f),
-                    (u[i + 2] / 255f, u[i + 1] / 255f, u[i] / 255f, u[i + 3] / 255f), BlendMode.Normal, 1);
-                px[i] = BrushMath.ToByte(o.B); px[i + 1] = BrushMath.ToByte(o.G); px[i + 2] = BrushMath.ToByte(o.R); px[i + 3] = BrushMath.ToByte(o.A);
+                var o = BlendMath.Over((Px.F(px[i]), Px.F(px[i + 1]), Px.F(px[i + 2]), Px.F(px[i + 3])),
+                    (Px.F(u[i]), Px.F(u[i + 1]), Px.F(u[i + 2]), Px.F(u[i + 3])), BlendMode.Normal, 1);
+                px[i] = Px.Q(o.R); px[i + 1] = Px.Q(o.G); px[i + 2] = Px.Q(o.B); px[i + 3] = Px.Q(o.A);
             }
             f.Source.Tiles.Set(k, TileData.Wrap(px));
         }

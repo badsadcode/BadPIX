@@ -1,7 +1,7 @@
 namespace BadPix.Core;
 
 /// <summary>
-/// A grayscale mask on a layer or group: white shows, black hides, greys are in between. Stored as BGRA8 tiles with
+/// A grayscale mask on a layer or group: white shows, black hides, greys are in between. Stored as RGBA16 tiles with
 /// R = G = B = the mask value (simple: the same tiles, GPU pool and brush as pixels; costs 4× the memory of a true
 /// 8-bit mask, noted in ARCHITECTURE.md). Missing tiles are white, so a new mask costs nothing.
 /// </summary>
@@ -17,11 +17,12 @@ public sealed class LayerMask
         return m;
     }
 
-    /// <summary>Mask value 0..255 at document coordinates (255 where no tile is stored).</summary>
-    public byte ValueAt(int x, int y)
+    /// <summary>Mask value 0..1 at document coordinates (1 where no tile is stored).</summary>
+    public float Value(int x, int y)
     {
-        var t = Tiles.Get(new TileKey(x / Tile.Size, y / Tile.Size));
-        return t == null ? (byte)255 : t.Pixels[(y % Tile.Size) * Tile.Stride + (x % Tile.Size) * 4 + 2];
+        int tx = Tile.Of(x), ty = Tile.Of(y);
+        var t = Tiles.Get(new TileKey(tx, ty));
+        return t == null ? 1f : Px.F(t.Values[Tile.Index(x - tx * Tile.Size, y - ty * Tile.Size)]);
     }
 }
 

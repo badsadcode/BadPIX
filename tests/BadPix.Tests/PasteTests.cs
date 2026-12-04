@@ -15,7 +15,7 @@ public class PasteTests
         g.ReadComposite();
         var px = new byte[1500 * 920 * 4];
         for (int i = 0; i < px.Length; i += 4) { px[i] = 10; px[i + 1] = 20; px[i + 2] = 30; px[i + 3] = 255; }
-        var step = PixelOps.PasteAsLayer(doc, new ClipImage(530, 260, 1500, 920, px));
+        var step = PixelOps.PasteAsLayer(doc, ClipImage.FromBgra8(530, 260, 1500, 920, px));
         doc.History.Push(step);
         g.SyncLayers();
         foreach (var t in step.Tiles) if (t.Target is { } ts) g.Upload(t.Layer, t.Key, ts.Get(t.Key), t.Mask);
@@ -33,12 +33,12 @@ public class PasteTests
         int w = 2400, h = 700;
         var px = new byte[w * h * 4];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int i = (y * w + x) * 4; px[i] = (byte)x; px[i + 1] = (byte)y; px[i + 2] = 7; px[i + 3] = 255; }
-        doc.History.Push(PixelOps.PasteAsLayer(doc, new ClipImage((1000 - w) / 2, (500 - h) / 2, w, h, px)));
+        doc.History.Push(PixelOps.PasteAsLayer(doc, ClipImage.FromBgra8((1000 - w) / 2, (500 - h) / 2, w, h, px)));
         var layer = doc.ActiveLayer;
         for (int y = 0; y < h; y += 37)
         for (int x = 0; x < w; x += 41)
         {
-            var p = Document.PixelOf(layer, x + (1000 - w) / 2, y + (500 - h) / 2);
+            var p = Eight.PixelOf(layer, x + (1000 - w) / 2, y + (500 - h) / 2);
             Assert.Equal(((byte)x, (byte)y, (byte)7, (byte)255), (p.B, p.G, p.R, p.A));
         }
     }

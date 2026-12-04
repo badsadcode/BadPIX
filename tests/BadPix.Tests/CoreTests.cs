@@ -97,7 +97,7 @@ public class CoreTests
     {
         var doc = Document.CreateBlank(1000, 1000, null);
         Assert.Equal(0, doc.ActiveLayer.Tiles.Count);
-        doc.ActiveLayer.Tiles.Set(new TileKey(0, 0), TileData.Solid(1, 2, 3, 0));
+        doc.ActiveLayer.Tiles.Set(new TileKey(0, 0), Eight.Solid(1, 2, 3, 0));
         Assert.Equal(0, doc.ActiveLayer.Tiles.Count);
     }
 
@@ -106,7 +106,7 @@ public class CoreTests
     {
         var doc = Document.CreateBlank(300, 300, (255, 0, 0));
         Assert.Equal(255, doc.PixelAt(299, 299).A);
-        var edge = doc.ActiveLayer.Tiles.Get(new TileKey(1, 1))!.Pixels;
+        var edge = doc.ActiveLayer.Tiles.Get(new TileKey(1, 1))!.Bgra();
         Assert.Equal(0, edge[(50 * Tile.Size + 50) * 4 + 3]); // pixel (306, 306): outside
     }
 

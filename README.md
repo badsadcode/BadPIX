@@ -85,7 +85,7 @@ No phone? No problem. BadPIX works perfectly fine without it.
 | 1. The canvas | Open a picture, paint on it with pressure, zoom, undo | 🎨 First version works |
 | 2. Layers | Stack things, hide things, save your work | 🎨 First version works |
 | 3. Selections & tweaks | Cut out, move, rotate, adjust colours | 🎨 First version works |
-| 4. Colour that's correct | Same colours on every screen and every export | 🎨 Colour profiles work · 16-bit next |
+| 4. Colour that's correct | Same colours on every screen and every export | 🎨 First version works |
 | 5. Everything else | Photo magic, fancy brushes, text, game art, the phone app | 🌱 Growing |
 
 ### What works today (and nothing more)
@@ -98,7 +98,7 @@ No phone? No problem. BadPIX works perfectly fine without it.
 | ⬚ Selections | Rectangle, ellipse, lasso, polygon lasso, magic wand; add / subtract / intersect; select all, invert, feather, grow, shrink. Painting stays inside the selection. Delete, fill, cut, copy and paste (also images from other apps), mask from selection |
 | ✋ Move & transform | Click a layer on the canvas to grab it, move it (Ctrl: straight line, Alt: precise, arrow keys nudge); free transform: scale, rotate, skew, distort, perspective, with a live preview; nothing is lost past the canvas edge; crop tool, crop to selection, canvas size, image size, rotate and flip the canvas |
 | 🎚️ Adjustment layers | Levels, curves, hue/saturation, exposure, colour balance, brightness/contrast, invert, as layers you can change, hide or mask any time: your pixels are never touched |
-| 🌈 True colours | Photos keep their colour profile (sRGB, Display P3, Adobe RGB…), the screen is corrected for each monitor's own profile, exports embed the profile; convert or assign profiles in the Image menu |
+| 🌈 True colours | 16 bits per channel throughout (65,536 steps: no banding when you push colours hard); photos keep their colour profile (sRGB, Display P3, Adobe RGB…), the screen is corrected for each monitor's own profile, exports embed the profile (PNG and TIFF also in 16-bit); convert or assign profiles in the Image menu |
 | 📁 Groups & masks | Folders of layers (nested, with their own opacity and blend mode, or "pass through"); masks on layers and groups that you paint with the brush: black hides, white shows |
 | 💾 Saving | Save your work as a `.badpix` project with all its layers; autosave every two minutes; if BadPIX crashes, it offers your work back next time |
 | ↩️ Undo | Undo and redo every stroke and every layer change |
@@ -107,7 +107,7 @@ No phone? No problem. BadPIX works perfectly fine without it.
 | 🖊️ Pen check | A diagnostics panel that shows what your pen really reports (pressure, tilt, samples per second) |
 | 🪟 Your workspace | Panels you can drag around: tab them together, dock them left, right or bottom, or pull them out into their own window. Every command is in a searchable list (Ctrl+Shift+P), and every shortcut can be changed |
 
-**Not yet (and not faked):** 16-bit editing, text, the phone app. WinTab support exists but hasn't met a real WinTab
+**Not yet (and not faked):** text, the phone app. WinTab support exists but hasn't met a real WinTab
 driver yet.
 
 ![Concept art of BadPIX](docs/concept-mockup.webp)

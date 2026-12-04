@@ -195,14 +195,14 @@ public static class LayerOps
     }
 
     /// <summary>
-    /// Replaces all layers by one holding the visible image (<paramref name="compositeBgra"/>, BGRA8 straight alpha, from
+    /// Replaces all layers by one holding the visible image (<paramref name="compositeRgba"/>, RGBA16 straight alpha, from
     /// the GPU). Hidden layers go too: that's what flattening means; undo brings everything back.
     /// </summary>
-    public static HistoryStep Flatten(Document doc, ReadOnlySpan<byte> compositeBgra)
+    public static HistoryStep Flatten(Document doc, ReadOnlySpan<ushort> compositeRgba)
     {
         var before = doc.CaptureStack();
         var flat = new Layer("Flattened");
-        Document.LayerFromBgra(flat.Tiles, doc.Width, doc.Height, compositeBgra);
+        Document.LayerFromRgba16(flat.Tiles, doc.Width, doc.Height, compositeRgba);
         doc.RestoreStack(new LayerStackState([flat], [LayerState.Of(flat)], flat.Id, false, doc.Selection, doc.Width, doc.Height));
         return new HistoryStep("Flatten image", stackBefore: before, stackAfter: doc.CaptureStack());
     }
@@ -225,8 +225,8 @@ public static class LayerOps
             {
                 var k = new TileKey(tx, ty);
                 var v = sel.Values(k);
-                var px = new byte[Tile.ByteCount];
-                for (int i = 0; i < v.Length; i++) { px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v[i]; px[i * 4 + 3] = 255; }
+                var px = new ushort[Tile.Values];
+                for (int i = 0; i < v.Length; i++) { px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = Px.From8(v[i]); px[i * 4 + 3] = Px.Max; }
                 mask.Tiles.Set(k, TileData.Wrap(px));
             }
         a.Mask = mask;

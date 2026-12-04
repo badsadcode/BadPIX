@@ -48,7 +48,7 @@ public sealed record LayerSnapshot(Guid Id, string Name, bool IsGroup, bool Visi
 ///   document.json            versioned description: size, the layer tree (bottom first, groups with children),
 ///                            which file holds each layer's tiles and mask
 ///                            (adjustment layers have no tiles: their settings are stored inline, "adjustment")
-///   tiles/&lt;layer-id&gt;.bin     "BPXT" header, then each non-empty tile: x, y, length, zlib-compressed BGRA8 pixels
+///   tiles/&lt;layer-id&gt;.bin     "BPXT" header (chunk version 2: RGBA16 little-endian; 1, before format 5: BGRA8), then each non-empty tile: x, y, length, zlib-compressed BGRA8 pixels
 ///   masks/&lt;layer-id&gt;.bin     the same for masks (grey in R=G=B; missing tiles are white)
 ///   profile.icc              the colour profile of the pixels, when it isn't sRGB ("colorProfile" in document.json)
 ///   preview/merged.png       flattened preview (at most 2048 px), preview/thumb.png (256 px)
@@ -62,8 +62,8 @@ public static class ProjectFile
     public const string MimeType = "application/x-badpix";
     /// <summary>1: flat list of raster layers. 2: groups (nested "children") and masks. 3: adjustment layers, and tiles
     /// beyond the canvas edge (negative or past the size, within <see cref="Document.Reach"/>). 4: a colour profile
-    /// (older versions would show the colours wrong, so they must refuse).</summary>
-    public const int FormatVersion = 4;
+    /// (older versions would show the colours wrong, so they must refuse). 5: 16 bits per channel ("depth": "u16").</summary>
+    public const int FormatVersion = 5;
     public const int BackupCount = 2;
     public const int MaxLayers = 1000;
     private static readonly byte[] TileMagic = "BPXT"u8.ToArray();
@@ -165,7 +165,7 @@ public static class ProjectFile
             ["format"] = "badpix", ["version"] = FormatVersion,
             ["app"] = "BadPIX " + typeof(ProjectFile).Assembly.GetName().Version?.ToString(3),
             ["id"] = snap.Id.ToString("N"), ["width"] = snap.Width, ["height"] = snap.Height,
-            ["depth"] = "u8", ["tileSize"] = Tile.Size, ["activeId"] = snap.ActiveId.ToString("N"), ["layers"] = layers,
+            ["depth"] = "u16", ["tileSize"] = Tile.Size, ["activeId"] = snap.ActiveId.ToString("N"), ["layers"] = layers,
         };
         if (!snap.Profile.IsSrgb)
         {
@@ -184,14 +184,14 @@ public static class ProjectFile
     {
         using var w = new BinaryWriter(s, Encoding.UTF8, leaveOpen: true);
         w.Write(TileMagic);
-        w.Write(1);                 // tile chunk version
+        w.Write(2);                 // tile chunk version: 2 = RGBA16
         w.Write(Tile.Size);
         w.Write(tiles.Count);
         var buffer = new MemoryStream();
         foreach (var (key, tile) in tiles)
         {
             buffer.SetLength(0);
-            using (var z = new ZLibStream(buffer, CompressionLevel.Fastest, leaveOpen: true)) z.Write(tile.Pixels);
+            using (var z = new ZLibStream(buffer, CompressionLevel.Fastest, leaveOpen: true)) z.Write(tile.Bytes);
             w.Write(key.X); w.Write(key.Y); w.Write((int)buffer.Length);
             w.Write(buffer.GetBuffer(), 0, (int)buffer.Length);
         }
@@ -234,7 +234,7 @@ public static class ProjectFile
                 "Update BadPIX to open it: opening it here could lose what this version doesn't understand.");
         int width = json["width"]!.GetValue<int>(), height = json["height"]!.GetValue<int>();
         if ((json["tileSize"]?.GetValue<int>() ?? Tile.Size) != Tile.Size) throw new InvalidDataException("Unsupported tile size.");
-        if ((json["depth"]?.GetValue<string>() ?? "u8") != "u8") throw new InvalidDataException("Unsupported colour depth.");
+        if ((json["depth"]?.GetValue<string>() ?? "u8") is not ("u8" or "u16")) throw new InvalidDataException("Unsupported colour depth.");
 
         var doc = new Document(width, height) { Id = Guid.TryParse(json["id"]?.GetValue<string>(), out var id) ? id : Guid.NewGuid() };
         if (json["colorProfile"] is JsonObject cp)
@@ -311,7 +311,8 @@ public static class ProjectFile
         using var r = new BinaryReader(s, Encoding.UTF8, leaveOpen: true);
         if (!r.ReadBytes(4).AsSpan().SequenceEqual(TileMagic)) throw new InvalidDataException($"Layer '{layerName}': damaged tile data.");
         int chunkVersion = r.ReadInt32();
-        if (chunkVersion != 1) throw new InvalidDataException($"Layer '{layerName}': unknown tile data version {chunkVersion}.");
+        if (chunkVersion is not (1 or 2)) throw new InvalidDataException($"Layer '{layerName}': unknown tile data version {chunkVersion}.");
+        int tileBytes = chunkVersion == 1 ? Tile.Size * Tile.Size * 4 : Tile.ByteCount;   // 1: BGRA8, 2: RGBA16
         if (r.ReadInt32() != Tile.Size) throw new InvalidDataException($"Layer '{layerName}': unsupported tile size.");
         int count = r.ReadInt32();
         if (count < 0 || count > 9 * doc.TilesX * doc.TilesY) throw new InvalidDataException($"Layer '{layerName}': {count} tiles can't fit this canvas.");
@@ -320,18 +321,29 @@ public static class ProjectFile
             var key = new TileKey(r.ReadInt32(), r.ReadInt32());
             int len = r.ReadInt32();
             if (!doc.InReach(key)) throw new InvalidDataException($"Layer '{layerName}': tile {key} is too far outside the canvas.");
-            if (len <= 0 || len > Tile.ByteCount * 2) throw new InvalidDataException($"Layer '{layerName}': tile {key} has an impossible size.");
+            if (len <= 0 || len > tileBytes * 2) throw new InvalidDataException($"Layer '{layerName}': tile {key} has an impossible size.");
             var compressed = r.ReadBytes(len);
             if (compressed.Length != len) throw new InvalidDataException($"Layer '{layerName}': the file ends in the middle of tile {key}.");
-            var px = new byte[Tile.ByteCount];
+            var px = new byte[tileBytes];
             using (var z = new ZLibStream(new MemoryStream(compressed), CompressionMode.Decompress))
             {
                 int read = 0, n;
                 while (read < px.Length && (n = z.Read(px, read, px.Length - read)) > 0) read += n;
                 if (read != px.Length || z.ReadByte() != -1) throw new InvalidDataException($"Layer '{layerName}': tile {key} has the wrong amount of pixels.");
             }
-            tiles.Set(key, TileData.Wrap(px));
+            tiles.Set(key, chunkVersion == 2 ? TileData.FromBytes(px) : FromBgra8(px));
         }
+    }
+
+    /// <summary>An 8-bit BGRA tile (projects before format 5) as RGBA16, expanded exactly.</summary>
+    private static TileData FromBgra8(byte[] px)
+    {
+        var v = new ushort[Tile.Values];
+        for (int i = 0; i < px.Length; i += 4)
+        {
+            v[i] = Px.From8(px[i + 2]); v[i + 1] = Px.From8(px[i + 1]); v[i + 2] = Px.From8(px[i]); v[i + 3] = Px.From8(px[i + 3]);
+        }
+        return TileData.Wrap(v);
     }
 
     // Blend modes are saved by name (readable, and safe if the enum is ever reordered by mistake).

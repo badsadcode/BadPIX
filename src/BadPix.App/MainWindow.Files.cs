@@ -190,9 +190,10 @@ public partial class MainWindow
         if (dlg.ShowDialog(this) != true) return;
         try
         {
-            ImageFiles.Export(doc.Width, doc.Height, _canvas.ReadComposite(), dlg.FileName, profile: doc.Profile);
+            bool sixteen = ImageFiles.IsSixteenBitChoice(dlg.FilterIndex);
+            ImageFiles.Export(doc.Width, doc.Height, _canvas.ReadComposite16(), dlg.FileName, profile: doc.Profile, sixteenBit: sixteen);
             doc.ImagePath = dlg.FileName;
-            StatusMessage.Text = $"Exported {Path.GetFileName(dlg.FileName)}" +
+            StatusMessage.Text = $"Exported {Path.GetFileName(dlg.FileName)}{(sixteen ? " (16 bits per channel)" : "")}" +
                 (Path.GetExtension(dlg.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" or ".bmp" ? " (flattened on white: this format has no transparency)" : "") +
                 (doc.Layers.Count > 1 && doc.ProjectPath == null ? " · the layers live only in a saved project: Ctrl+S" : "");
         }

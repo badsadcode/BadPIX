@@ -43,7 +43,7 @@ public class GpuBrushTests
         g.BeginStroke(brush, doc.ActiveLayer);
         g.AddDabs(dabs);
         var (layer, _, tiles) = g.CommitStroke();
-        foreach (var (k, px) in tiles) layer!.Tiles.Set(k, TileData.Wrap(px));
+        foreach (var (k, px) in tiles) layer!.Tiles.Set(k, TileData.FromBytes(px));
         return doc;
     }
 
@@ -104,11 +104,11 @@ public class GpuBrushTests
         g.BeginStroke(new BrushSettings { Size = 80, Color = (255, 0, 0) }, doc.ActiveLayer);
         g.AddDabs([new Dab(295, 50, 40, 1, 1)]);
         var tiles = g.CommitStroke().Tiles;
-        var px = tiles[new TileKey(1, 0)];
+        var px = TileData.FromBytes(tiles[new TileKey(1, 0)]).Bgra();
         int outside = 0;
         for (int y = 0; y < Tile.Size; y++)
         for (int x = 300 - 256; x < Tile.Size; x++)
-            if (px[y * Tile.Stride + x * 4 + 3] != 0) outside++;
+            if (px[y * Eight.Stride + x * 4 + 3] != 0) outside++;
         Assert.Equal(0, outside);
     }
 }

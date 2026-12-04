@@ -265,6 +265,7 @@ public sealed class ColorTransform
     public bool IsIdentity { get; }
 
     private readonly float[][] _decode8 = new float[3][];
+    private float[][]? _decode16;   // made on first 16-bit use (256 KB per channel)
 
     public ColorTransform(ColorProfile from, ColorProfile to)
     {
@@ -335,10 +336,39 @@ public sealed class ColorTransform
         return (t, m);
     }
 
+    /// <summary>Converts RGBA16 pixels in place (alpha untouched; fully transparent pixels skipped).</summary>
+    public void ApplyRgba16(Span<ushort> px)
+    {
+        if (IsIdentity) return;
+        if (_decode16 == null)
+        {
+            var d = new float[3][];
+            for (int c = 0; c < 3; c++)
+            {
+                d[c] = new float[65536];
+                for (int v = 0; v < 65536; v++) d[c][v] = (float)From.Curves[c].Decode(v / 65535.0);
+            }
+            _decode16 = d;
+        }
+        var m = Matrix;
+        float m00 = (float)m[0, 0], m01 = (float)m[0, 1], m02 = (float)m[0, 2], m10 = (float)m[1, 0], m11 = (float)m[1, 1], m12 = (float)m[1, 2],
+              m20 = (float)m[2, 0], m21 = (float)m[2, 1], m22 = (float)m[2, 2];
+        var cr = To.Curves[0]; var cg = To.Curves[1]; var cb = To.Curves[2];
+        var (dr, dg, db) = (_decode16[0], _decode16[1], _decode16[2]);
+        for (int i = 0; i + 3 < px.Length; i += 4)
+        {
+            if (px[i + 3] == 0) continue;
+            float lr = dr[px[i]], lg = dg[px[i + 1]], lb = db[px[i + 2]];
+            px[i] = Px.Q(cr.Encode(Math.Clamp(m00 * lr + m01 * lg + m02 * lb, 0f, 1f)));
+            px[i + 1] = Px.Q(cg.Encode(Math.Clamp(m10 * lr + m11 * lg + m12 * lb, 0f, 1f)));
+            px[i + 2] = Px.Q(cb.Encode(Math.Clamp(m20 * lr + m21 * lg + m22 * lb, 0f, 1f)));
+        }
+    }
+
     public TileData ApplyTile(TileData t)
     {
-        var px = t.Pixels.ToArray();
-        ApplyBgra(px);
+        var px = t.Values.ToArray();
+        ApplyRgba16(px);
         return TileData.Wrap(px);
     }
 }

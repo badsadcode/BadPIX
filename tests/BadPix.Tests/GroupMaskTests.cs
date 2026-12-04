@@ -142,7 +142,7 @@ public class GroupMaskTests
             g.AddDabs(all);
             var (l, mask, tiles) = g.CommitStroke();
             Assert.True(mask);
-            foreach (var (k, px) in tiles) l!.Mask!.Tiles.Set(k, TileData.Wrap(px));
+            foreach (var (k, px) in tiles) l!.Mask!.Tiles.Set(k, TileData.FromBytes(px));
             for (int y = 0; y < 300; y += 7)
             for (int x = 0; x < 300; x += 7)
                 Assert.InRange(layer.Mask!.ValueAt(x, y) - cpuLayer.Mask!.ValueAt(x, y), -1, 1);

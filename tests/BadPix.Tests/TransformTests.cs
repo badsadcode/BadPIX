@@ -74,9 +74,9 @@ public class TransformTests
     {
         var doc = Sample();
         var before = Snapshot(doc);
-        var px = Document.PixelOf(doc.ActiveLayer, 150, 100);
+        var px = Eight.PixelOf(doc.ActiveLayer, 150, 100);
         doc.History.Push(TransformOps.Transform(doc, [doc.ActiveLayer], Homography.Translation(37, -21), "Move", false));
-        Assert.Equal(px, Document.PixelOf(doc.ActiveLayer, 187, 79));
+        Assert.Equal(px, Eight.PixelOf(doc.ActiveLayer, 187, 79));
         doc.History.Undo(new DocumentHistoryTarget(doc));
         Assert.Equal(before, Snapshot(doc));
     }
@@ -119,16 +119,16 @@ public class TransformTests
         doc.ActiveLayer.Mask = new LayerMask();
         doc.Selection = SelectionOps.Rectangle(400, 300, 120, 90, 200, 150);
         var before = Snapshot(doc);
-        var px = Document.PixelOf(doc.ActiveLayer, 150, 100);
+        var px = Eight.PixelOf(doc.ActiveLayer, 150, 100);
 
         doc.History.Push(CanvasOps.Crop(doc, 100, 50, 260, 200));
         Assert.Equal((260, 200), (doc.Width, doc.Height));
-        Assert.Equal(px, Document.PixelOf(doc.ActiveLayer, 50, 50));
+        Assert.Equal(px, Eight.PixelOf(doc.ActiveLayer, 50, 50));
         Assert.Equal(255, doc.Selection!.ValueAt(20, 40));
 
         doc.History.Push(CanvasOps.CanvasSize(doc, 300, 300, Anchor.BottomRight)!);
         Assert.Equal((300, 300), (doc.Width, doc.Height));
-        Assert.Equal(px, Document.PixelOf(doc.ActiveLayer, 90, 150));
+        Assert.Equal(px, Eight.PixelOf(doc.ActiveLayer, 90, 150));
         Assert.Equal(0, doc.PixelAt(5, 5).A);                     // new room is transparent
 
         var target = new DocumentHistoryTarget(doc);
@@ -144,14 +144,14 @@ public class TransformTests
     {
         var doc = Sample();
         var before = Snapshot(doc);
-        var px = Document.PixelOf(doc.ActiveLayer, 150, 100);
+        var px = Eight.PixelOf(doc.ActiveLayer, 150, 100);
         doc.History.Push(CanvasOps.Turn(doc, CanvasTurn.Rotate90Right));
         Assert.Equal((300, 400), (doc.Width, doc.Height));
-        Assert.Equal(px, Document.PixelOf(doc.ActiveLayer, 300 - 1 - 100, 150));
+        Assert.Equal(px, Eight.PixelOf(doc.ActiveLayer, 300 - 1 - 100, 150));
         for (int i = 0; i < 3; i++) doc.History.Push(CanvasOps.Turn(doc, CanvasTurn.Rotate90Right));
         Assert.Equal(before, Snapshot(doc));
         doc.History.Push(CanvasOps.Turn(doc, CanvasTurn.FlipHorizontal));
-        Assert.Equal(px, Document.PixelOf(doc.ActiveLayer, 400 - 1 - 150, 100));
+        Assert.Equal(px, Eight.PixelOf(doc.ActiveLayer, 400 - 1 - 150, 100));
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public class TransformTests
         // A 32×1 strip of alternating black and white → 16×1: mid grey away from the ends (no aliasing into stripes).
         var src = new byte[32 * 4];
         for (int i = 0; i < 32; i++) { byte v = (byte)(i % 2 == 0 ? 0 : 255); src[i * 4] = src[i * 4 + 1] = src[i * 4 + 2] = v; src[i * 4 + 3] = 255; }
-        var dst = Resample.Resize(src, 32, 1, 16, 1);
+        var dst = ReferenceCompositor.ToBgra8(Resample.Resize(src.Select(v => Px.From8(v)).ToArray(), 32, 1, 16, 1));   // channel order doesn't matter here
         for (int o = 1; o < 15; o++) Assert.InRange(dst[o * 4], 124, 131);
     }
 }

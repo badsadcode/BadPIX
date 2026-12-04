@@ -188,7 +188,11 @@ public sealed partial class CanvasController
         {
             var layer = Document.ActiveLayer;
             if (!layer.HasPixels) { Notice?.Invoke("The magic wand looks at a layer's pixels: pick a layer, or tick \"All layers\"."); return; }
-            pixel = (px, py) => Document.PixelOf(layer, px, py);
+            pixel = (px, py) =>   // the wand's tolerance is in 8-bit steps
+            {
+                var (r, g, b, a) = Document.Pixel16(layer, px, py);
+                return (Px.To8(b), Px.To8(g), Px.To8(r), Px.To8(a));
+            };
         }
         var shape = SelectionOps.MagicWand(Document.Width, Document.Height, pixel, x, y, WandTolerance, WandContiguous);
         Commit(shape, mode, "Magic wand");

@@ -1,7 +1,22 @@
 namespace BadPix.Core;
 
-/// <summary>An image cut out of the document (copy / cut): BGRA8 straight alpha, with where it came from.</summary>
-public sealed record ClipImage(int X, int Y, int Width, int Height, byte[] Bgra);
+/// <summary>An image cut out of the document (copy / cut): RGBA16 straight alpha, with where it came from.</summary>
+public sealed record ClipImage(int X, int Y, int Width, int Height, ushort[] Rgba)
+{
+    /// <summary>From an 8-bit BGRA image (other programs' clipboard images).</summary>
+    public static ClipImage FromBgra8(int x, int y, int w, int h, ReadOnlySpan<byte> bgra)
+    {
+        var v = new ushort[bgra.Length];
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            v[i] = Px.From8(bgra[i + 2]); v[i + 1] = Px.From8(bgra[i + 1]); v[i + 2] = Px.From8(bgra[i]); v[i + 3] = Px.From8(bgra[i + 3]);
+        }
+        return new ClipImage(x, y, w, h, v);
+    }
+
+    /// <summary>As 8-bit BGRA (for other programs).</summary>
+    public byte[] ToBgra8() => ReferenceCompositor.ToBgra8(Rgba);
+}
 
 /// <summary>
 /// Pixel edits that use the selection: delete, fill, copy/cut, paste. They work on what brushes paint on (the active
@@ -24,8 +39,8 @@ public static class PixelOps
             {
                 if (sel[i] == 0) continue;
                 float k = 1 - sel[i] / 255f;
-                if (mask) for (int c = 0; c < 3; c++) px[i * 4 + c] = BrushMath.ToByte(px[i * 4 + c] / 255f * k);
-                else if (!lockAlpha) px[i * 4 + 3] = BrushMath.ToByte(px[i * 4 + 3] / 255f * k);
+                if (mask) for (int c = 0; c < 3; c++) px[i * 4 + c] = Px.Q(Px.F(px[i * 4 + c]) * k);
+                else if (!lockAlpha) px[i * 4 + 3] = Px.Q(Px.F(px[i * 4 + 3]) * k);
             }
         });
 
@@ -39,13 +54,13 @@ public static class PixelOps
             {
                 if (sel[i] == 0) continue;
                 int o = i * 4;
-                var (r, g, b, a) = BrushMath.Merge(px[o + 2] / 255f, px[o + 1] / 255f, px[o] / 255f, px[o + 3] / 255f, sel[i] / 255f,
+                var (r, g, b, a) = BrushMath.Merge(Px.F(px[o]), Px.F(px[o + 1]), Px.F(px[o + 2]), Px.F(px[o + 3]), sel[i] / 255f,
                     BrushMode.Paint, cr, cg, cb, !mask && lockAlpha);
-                px[o] = BrushMath.ToByte(b); px[o + 1] = BrushMath.ToByte(g); px[o + 2] = BrushMath.ToByte(r); px[o + 3] = BrushMath.ToByte(a);
+                px[o] = Px.Q(r); px[o + 1] = Px.Q(g); px[o + 2] = Px.Q(b); px[o + 3] = Px.Q(a);
             }
         });
 
-    private static HistoryStep? Edit(Document doc, string label, Action<byte[], byte[], bool, bool> change)
+    private static HistoryStep? Edit(Document doc, string label, Action<ushort[], byte[], bool, bool> change)
     {
         var target = Target(doc);
         var layer = doc.ActiveLayer;
@@ -61,9 +76,9 @@ public static class PixelOps
             if (doc.Selection is { } s) { if (s.Get(k) == null) continue; sel = s.Values(k); }
             else sel = CanvasPart(doc, k, full);
             var old = target.Get(k);
-            var px = new byte[Tile.ByteCount];
-            if (old != null) old.Pixels.CopyTo(px);
-            else if (target.WhiteByDefault) px.AsSpan().Fill(255);
+            var px = new ushort[Tile.Values];
+            if (old != null) old.Values.CopyTo(px);
+            else if (target.WhiteByDefault) px.AsSpan().Fill(Px.Max);
             change(px, sel, mask, layer.LockAlpha);
             target.Set(k, TileData.Wrap(px));
             var now = target.Get(k);
@@ -83,16 +98,16 @@ public static class PixelOps
 
     /// <summary>
     /// Copies the selected part (or everything) of a layer, or of the visible image when <paramref name="merged"/> is given
-    /// (BGRA8 of the whole canvas). Partly selected pixels come out partly transparent. Null when nothing is there.
+    /// (RGBA16 of the whole canvas). Partly selected pixels come out partly transparent. Null when nothing is there.
     /// </summary>
-    public static ClipImage? Copy(Document doc, byte[]? merged = null)
+    public static ClipImage? Copy(Document doc, ushort[]? merged = null)
     {
         var bounds = doc.Selection?.Bounds() ?? (0, 0, doc.Width - 1, doc.Height - 1);
         var (x0, y0, x1, y1) = bounds;
         int w = x1 - x0 + 1, h = y1 - y0 + 1;
         var layer = doc.ActiveLayer;
         if (merged == null && !layer.HasPixels) return null;
-        var dst = new byte[w * h * 4];
+        var dst = new ushort[w * h * 4];
         bool any = false;
         for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
@@ -100,11 +115,11 @@ public static class PixelOps
             int dx = x0 + x, dy = y0 + y;
             byte s = doc.Selection?.ValueAt(dx, dy) ?? 255;
             if (s == 0) continue;
-            (byte B, byte G, byte R, byte A) p;
+            (ushort R, ushort G, ushort B, ushort A) p;
             if (merged != null) { int i = (dy * doc.Width + dx) * 4; p = (merged[i], merged[i + 1], merged[i + 2], merged[i + 3]); }
-            else p = Document.PixelOf(layer, dx, dy);
+            else p = Document.Pixel16(layer, dx, dy);
             int o = (y * w + x) * 4;
-            dst[o] = p.B; dst[o + 1] = p.G; dst[o + 2] = p.R; dst[o + 3] = (byte)((p.A * s + 127) / 255);
+            dst[o] = p.R; dst[o + 1] = p.G; dst[o + 2] = p.B; dst[o + 3] = (ushort)((p.A * (uint)s + 127) / 255);
             any |= dst[o + 3] != 0;
         }
         return any ? new ClipImage(x0, y0, w, h, dst) : null;
@@ -127,10 +142,10 @@ public static class PixelOps
             {
                 int ox = tx * Tile.Size, oy = ty * Tile.Size;
                 int cx0 = Math.Max(x0, ox), cx1 = Math.Min(x1, ox + Tile.Size), cy0 = Math.Max(y0, oy), cy1 = Math.Min(y1, oy + Tile.Size);
-                var px = new byte[Tile.ByteCount];
+                var px = new ushort[Tile.Values];
                 for (int y = cy0; y < cy1; y++)
-                    img.Bgra.AsSpan(((y - img.Y) * img.Width + (cx0 - img.X)) * 4, (cx1 - cx0) * 4)
-                        .CopyTo(px.AsSpan((y - oy) * Tile.Stride + (cx0 - ox) * 4));
+                    img.Rgba.AsSpan(((y - img.Y) * img.Width + (cx0 - img.X)) * 4, (cx1 - cx0) * 4)
+                        .CopyTo(px.AsSpan(Tile.Index(cx0 - ox, y - oy)));
                 layer.Tiles.Set(new TileKey(tx, ty), TileData.Wrap(px));
             }
         return LayerOps.Insert(doc, layer, "Paste");

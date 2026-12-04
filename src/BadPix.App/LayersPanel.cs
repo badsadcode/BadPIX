@@ -329,9 +329,9 @@ public sealed class LayersPanel : StackPanel
         {
             int sx = Math.Min(doc.Width - 1, (int)((x + 0.5) * scale)), sy = Math.Min(doc.Height - 1, (int)((y + 0.5) * scale));
             var t = tiles.Get(new TileKey(sx / Tile.Size, sy / Tile.Size));
-            int ti = (sy % Tile.Size) * Tile.Stride + (sx % Tile.Size) * 4;
+            int ti = Tile.Index(sx % Tile.Size, sy % Tile.Size);
             byte b, g, r, a;
-            if (t != null) { var p = t.Pixels; (b, g, r, a) = (p[ti], p[ti + 1], p[ti + 2], p[ti + 3]); }
+            if (t != null) { var p = t.Values; (r, g, b, a) = (Px.To8(p[ti]), Px.To8(p[ti + 1]), Px.To8(p[ti + 2]), Px.To8(p[ti + 3])); }
             else (b, g, r, a) = tiles.WhiteByDefault ? ((byte)255, (byte)255, (byte)255, (byte)255) : ((byte)0, (byte)0, (byte)0, (byte)0);
             int bg = ((x / 4 + y / 4) & 1) == 0 ? 235 : 200;
             int i = (y * w + x) * 4;

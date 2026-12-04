@@ -178,7 +178,7 @@ public class AdjustmentTests
 
     private static (int B, int G, int R, int A) Px(Document doc)
     {
-        var p = ReferenceCompositor.Pixel(doc, 10, 10);
+        var p = doc.PixelAt(10, 10);
         return (p.B, p.G, p.R, p.A);
     }
 

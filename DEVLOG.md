@@ -136,3 +136,16 @@ dictating), so that comparison rests on the GPU-vs-CPU test for now.
 pixels); the WebP codec reads the profile only after the file was closed (crash); WPF keeps the temporary profile file
 open after saving; and one test expected an 8-bit sRGB → Adobe RGB → sRGB round trip to be lossless, which the exact
 maths says it isn't (up to 12 levels in near-black channels: 16-bit, part two, is the cure).
+
+## #14 · 2026-12-04 · "True colours (part two): 65,536 shades"
+
+**Built:** 16 bits per channel, everywhere and always: tiles, GPU pages and composite, brushes, masks, transforms,
+adjustments, colour conversion, undo, `.badpix` format 5 (older 8-bit projects still open, expanded exactly). One pixel
+format instead of an 8-/16-bit switch: half the code paths, twice the memory. 16-bit images open with all their steps;
+export offers PNG/TIFF at 16 bits. 157 tests (6 new: a wide-gamut round trip that lost 12 levels at 8 bits now comes
+back within one, 16-bit files come back value for value, the GPU composite keeps > 256 levels and matches the CPU).
+**Checked by hand:** Nerah's dark portrait (status bar: "16-bit RGBA · sRGB") under a brutal shadow-lifting curve, and
+a brush stroke on the curve's mask, undone again.
+**Bloopers:** an edit script deleted `PixelRect` along with the old tile code; only three of 151 tests failed after the
+switch, all three of them tests reading pixels the 8-bit way; and "click the window to bring it forward" started a
+second copy of BadPIX instead.

@@ -36,7 +36,7 @@ public sealed class GpuTileBudgetException(string message) : Exception(message);
 /// * a brush stroke accumulates into a stroke mask, is merged into the composite live, and into the layer's tiles when
 ///   the stroke ends; then only the touched tiles are read back, so the CPU copy (undo, save, export) stays the truth.
 ///
-/// Limits today: BGRA8; the composite needs one slice per canvas tile (≤ <see cref="MaxCanvasTiles"/>); all layers
+/// Limits today: RGBA16 tiles (R16G16B16A16_UNorm) and composite; the composite needs one slice per canvas tile (≤ <see cref="MaxCanvasTiles"/>); all layers
 /// together ≤ <see cref="MaxSlots"/> tiles with pixels. Not thread-safe: use from the thread that owns the device context.
 /// </summary>
 public sealed class DocumentGpu : IDisposable
@@ -118,12 +118,12 @@ public sealed class DocumentGpu : IDisposable
         _composite = Device.CreateTexture2D(new Texture2DDescription
         {
             Width = Tile.Size, Height = Tile.Size, MipLevels = Mips, ArraySize = (uint)_tileCount,
-            Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
+            Format = Format.R16G16B16A16_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
             BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget | BindFlags.UnorderedAccess, MiscFlags = ResourceOptionFlags.GenerateMips,
         });
         _compositeSrv = Device.CreateShaderResourceView(_composite);
         _compositeUav = Device.CreateUnorderedAccessView(_composite,
-            new UnorderedAccessViewDescription(_composite, UnorderedAccessViewDimension.Texture2DArray, Format.R8G8B8A8_UNorm, 0, 0, (uint)_tileCount));
+            new UnorderedAccessViewDescription(_composite, UnorderedAccessViewDimension.Texture2DArray, Format.R16G16B16A16_UNorm, 0, 0, (uint)_tileCount));
         _compositeSliceSrv = new ID3D11ShaderResourceView?[_tileCount];
 
         _mask = Device.CreateTexture2D(new Texture2DDescription
@@ -137,7 +137,7 @@ public sealed class DocumentGpu : IDisposable
         _scratch = Device.CreateTexture2D(new Texture2DDescription
         {
             Width = Tile.Size, Height = Tile.Size, MipLevels = 1, ArraySize = 1,
-            Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
+            Format = Format.R16G16B16A16_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
             BindFlags = BindFlags.ShaderResource,
         });
         _scratchSrv = Device.CreateShaderResourceView(_scratch);
@@ -220,8 +220,8 @@ public sealed class DocumentGpu : IDisposable
         else
         {
             int slot = EnsureSlot(table, ti);
-            fixed (byte* p = tile.Pixels)
-                Ctx.UpdateSubresource(Page(slot).Tex, (uint)(slot % PageSlots), null, (nint)p, Tile.Stride, 0);
+            fixed (byte* p = tile.Bytes)
+                Ctx.UpdateSubresource(Page(slot).Tex, (uint)(slot % PageSlots), null, (nint)p, Tile.RowBytes, 0);
         }
         if (_doc.Contains(key)) _dirtyTiles.Add(TileIndex(key));
         else _stackDirty = true;  // off the canvas: nothing to re-blend, but a transform preview may show it
@@ -289,7 +289,7 @@ public sealed class DocumentGpu : IDisposable
         var tex = Device.CreateTexture2D(new Texture2DDescription
         {
             Width = Tile.Size, Height = Tile.Size, MipLevels = 1, ArraySize = PageSlots,
-            Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
+            Format = Format.R16G16B16A16_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
             BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
         });
         _pages.Add((tex, Device.CreateShaderResourceView(tex), new ID3D11RenderTargetView?[PageSlots]));
@@ -302,12 +302,12 @@ public sealed class DocumentGpu : IDisposable
         var page = Page(slot);
         int s = slot % PageSlots;
         return page.Rtv[s] ??= Device.CreateRenderTargetView(page.Tex,
-            new RenderTargetViewDescription(page.Tex, RenderTargetViewDimension.Texture2DArray, Format.B8G8R8A8_UNorm, 0, (uint)s, 1));
+            new RenderTargetViewDescription(page.Tex, RenderTargetViewDimension.Texture2DArray, Format.R16G16B16A16_UNorm, 0, (uint)s, 1));
     }
 
     private ID3D11ShaderResourceView CompositeSliceSrv(int slice) =>
         _compositeSliceSrv[slice] ??= Device.CreateShaderResourceView(_composite,
-            new ShaderResourceViewDescription(_composite, ShaderResourceViewDimension.Texture2DArray, Format.R8G8B8A8_UNorm, 0, Mips, (uint)slice, 1));
+            new ShaderResourceViewDescription(_composite, ShaderResourceViewDimension.Texture2DArray, Format.R16G16B16A16_UNorm, 0, Mips, (uint)slice, 1));
 
     /// <summary>
     /// Rebuilds what the composite shader reads: all lookup tables in one buffer, and the visible layer tree flattened
@@ -464,21 +464,24 @@ public sealed class DocumentGpu : IDisposable
         foreach (var t in tiles) Ctx.GenerateMips(CompositeSliceSrv((int)t));
     }
 
-    /// <summary>The composited image (what you see, without the checkerboard) as BGRA8 straight alpha: for export.</summary>
-    public byte[] ReadComposite()
+    /// <summary>The composited image (what you see, without the checkerboard) as 8-bit BGRA straight alpha.</summary>
+    public byte[] ReadComposite() => ReferenceCompositor.ToBgra8(ReadComposite16());
+
+    /// <summary>The composited image as 16-bit RGBA straight alpha: for export, flatten, copy merged.</summary>
+    public ushort[] ReadComposite16()
     {
         InvalidateAll();
         FlushComposite();
-        var dst = new byte[(long)_doc.Width * _doc.Height * 4 <= int.MaxValue ? _doc.Width * _doc.Height * 4 : throw new InvalidOperationException("Image too large to export in one piece.")];
+        var dst = new ushort[(long)_doc.Width * _doc.Height * 4 <= int.MaxValue ? _doc.Width * _doc.Height * 4 : throw new InvalidOperationException("Image too large to export in one piece.")];
         const int batch = 64;
         for (int start = 0; start < _tileCount; start += batch)
         {
             int n = Math.Min(batch, _tileCount - start);
-            EnsureStaging(Format.R8G8B8A8_UNorm, n);
+            EnsureStaging(Format.R16G16B16A16_UNorm, n);
             for (int i = 0; i < n; i++)
                 Ctx.CopySubresourceRegion(_staging!, D3D11.CalculateSubResourceIndex(0, (uint)i, 1), 0, 0, 0,
                     _composite, D3D11.CalculateSubResourceIndex(0, (uint)(start + i), Mips));
-            var row = new byte[Tile.Stride];
+            var row = new short[Tile.RowValues];
             for (int i = 0; i < n; i++)
             {
                 int t = start + i, x0 = t % _doc.TilesX * Tile.Size, y0 = t / _doc.TilesX * Tile.Size;
@@ -491,10 +494,7 @@ public sealed class DocumentGpu : IDisposable
                     {
                         Marshal.Copy(map.DataPointer + y * (nint)map.RowPitch, row, 0, w * 4);
                         int o = ((y0 + y) * _doc.Width + x0) * 4;
-                        for (int x = 0; x < w * 4; x += 4)
-                        {   // RGBA → BGRA
-                            dst[o + x] = row[x + 2]; dst[o + x + 1] = row[x + 1]; dst[o + x + 2] = row[x]; dst[o + x + 3] = row[x + 3];
-                        }
+                        for (int x = 0; x < w * 4; x++) dst[o + x] = (ushort)row[x];
                     }
                 }
                 finally { Ctx.Unmap(_staging!, sub); }
@@ -622,7 +622,7 @@ public sealed class DocumentGpu : IDisposable
         Ctx.ClearUnorderedAccessView(_maskUav, new Color4(0, 0, 0, 0));
 
         // Read back: copy the touched tiles to one staging array, then map them (one wait for the GPU, not one per tile).
-        EnsureStaging(Format.B8G8R8A8_UNorm, keys.Count);
+        EnsureStaging(Format.R16G16B16A16_UNorm, keys.Count);
         for (int i = 0; i < keys.Count; i++)
             Ctx.CopySubresourceRegion(_staging!, D3D11.CalculateSubResourceIndex(0, (uint)i, 1), 0, 0, 0,
                 Page(slots[i]).Tex, (uint)(slots[i] % PageSlots));
@@ -634,8 +634,8 @@ public sealed class DocumentGpu : IDisposable
             {
                 var px = new byte[Tile.ByteCount];
                 for (int y = 0; y < Tile.Size; y++)
-                    Marshal.Copy(map.DataPointer + y * (nint)map.RowPitch, px, y * Tile.Stride, Tile.Stride);
-                result[keys[i]] = px;
+                    Marshal.Copy(map.DataPointer + y * (nint)map.RowPitch, px, y * Tile.RowBytes, Tile.RowBytes);
+                result[keys[i]] = px;   // raw RGBA16 (TileData.FromBytes)
             }
             finally { Ctx.Unmap(_staging!, sub); }
         }

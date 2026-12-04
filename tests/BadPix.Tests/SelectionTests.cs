@@ -79,7 +79,7 @@ public class SelectionTests
         PixelOps.Fill(doc, (255, 0, 0));
         doc.Selection = null;
         var layer = doc.ActiveLayer;
-        Func<int, int, (byte, byte, byte, byte)> px = (x, y) => Document.PixelOf(layer, x, y);
+        Func<int, int, (byte, byte, byte, byte)> px = (x, y) => Eight.PixelOf(layer, x, y);
 
         var connected = SelectionOps.MagicWand(300, 300, px, 30, 30, tolerance: 10, contiguous: true);
         Assert.Equal(50 * 50, Sum(connected, 300, 300));
@@ -130,7 +130,7 @@ public class SelectionTests
         g.BeginStroke(brush, gpuDoc.ActiveLayer);
         g.AddDabs(all);
         var (layer, _, tiles) = g.CommitStroke();
-        foreach (var (k, px) in tiles) layer!.Tiles.Set(k, TileData.Wrap(px));
+        foreach (var (k, px) in tiles) layer!.Tiles.Set(k, TileData.FromBytes(px));
         var a = cpu.LayerToBgra(cpu.ActiveLayer);
         var b = gpuDoc.LayerToBgra(gpuDoc.ActiveLayer);
         int worst = 0;
