@@ -184,7 +184,7 @@ public static class LayerOps
         var before = doc.CaptureStack();
         var flat = new Layer("Flattened");
         Document.LayerFromBgra(flat.Tiles, doc.Width, doc.Height, compositeBgra);
-        doc.RestoreStack(new LayerStackState([flat], [LayerState.Of(flat)], flat.Id, false, doc.Selection));
+        doc.RestoreStack(new LayerStackState([flat], [LayerState.Of(flat)], flat.Id, false, doc.Selection, doc.Width, doc.Height));
         return new HistoryStep("Flatten image", stackBefore: before, stackAfter: doc.CaptureStack());
     }
 

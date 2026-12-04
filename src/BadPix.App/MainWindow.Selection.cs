@@ -106,3 +106,38 @@ public partial class MainWindow
         return new ClipImage((Doc.Width - w) / 2, (Doc.Height - h) / 2, w, h, px);
     }
 }
+
+/// <summary>Image menu: crop, canvas size, image size, rotate and flip the canvas; Edit › Free transform.</summary>
+public partial class MainWindow
+{
+    private void Transform_Click(object sender, RoutedEventArgs e) => _canvas.BeginTransform();
+
+    private void CropToSel_Click(object sender, RoutedEventArgs e) =>
+        Run(CanvasOps.CropToSelection(Doc), "Select the part to keep first (or use the crop tool, C).");
+
+    private void CanvasSize_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SizeDialog(canvas: true, Doc.Width, Doc.Height) { Owner = this };
+        if (dlg.ShowDialog() == true) Busy(() => Run(CanvasOps.CanvasSize(Doc, dlg.PixelWidth, dlg.PixelHeight, dlg.Anchor)));
+    }
+
+    private void ImageSize_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SizeDialog(canvas: false, Doc.Width, Doc.Height) { Owner = this };
+        if (dlg.ShowDialog() == true) Busy(() => Run(CanvasOps.ImageSize(Doc, dlg.PixelWidth, dlg.PixelHeight)));
+    }
+
+    private void RotCanvasRight_Click(object sender, RoutedEventArgs e) => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.Rotate90Right)));
+    private void RotCanvasLeft_Click(object sender, RoutedEventArgs e) => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.Rotate90Left)));
+    private void RotCanvas180_Click(object sender, RoutedEventArgs e) => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.Rotate180)));
+    private void FlipCanvasH_Click(object sender, RoutedEventArgs e) => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.FlipHorizontal)));
+    private void FlipCanvasV_Click(object sender, RoutedEventArgs e) => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.FlipVertical)));
+
+    /// <summary>Whole-image operations take a moment on big canvases: show the wait cursor meanwhile.</summary>
+    private static void Busy(Action work)
+    {
+        System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+        try { work(); }
+        finally { System.Windows.Input.Mouse.OverrideCursor = null; }
+    }
+}

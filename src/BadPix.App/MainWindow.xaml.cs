@@ -145,6 +145,7 @@ public partial class MainWindow : Window
     {
         if (_canvas == null) return;
         _canvas.CancelSelectionDrag();
+        _canvas.CancelCrop();
         (CanvasTool tool, string name) = sender switch
         {
             _ when sender == EraserTool => (CanvasTool.Eraser, "Eraser"),
@@ -156,19 +157,26 @@ public partial class MainWindow : Window
             _ when sender == LassoTool => (CanvasTool.Lasso, "Lasso"),
             _ when sender == PolyLassoTool => (CanvasTool.PolygonLasso, "Polygon lasso"),
             _ when sender == WandTool => (CanvasTool.MagicWand, "Magic wand"),
+            _ when sender == MoveTool => (CanvasTool.Move, "Move"),
+            _ when sender == CropTool => (CanvasTool.Crop, "Crop"),
             _ => (CanvasTool.Brush, "Brush"),
         };
         _canvas.Tool = tool;
         ToolName.Text = name;
         SelectToolName.Text = name;
         bool selecting = tool is CanvasTool.SelectRect or CanvasTool.SelectEllipse or CanvasTool.Lasso or CanvasTool.PolygonLasso or CanvasTool.MagicWand;
-        SelectOptions.Visibility = selecting ? Visibility.Visible : Visibility.Collapsed;
-        BrushOptions.Visibility = selecting ? Visibility.Collapsed : Visibility.Visible;
+        bool other = tool is CanvasTool.Move or CanvasTool.Crop;
+        SelectOptions.Visibility = selecting || other ? Visibility.Visible : Visibility.Collapsed;
+        BrushOptions.Visibility = selecting || other ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var m in new FrameworkElement[] { ModeReplace, ModeAdd, ModeSubtract, ModeIntersect, SelModeLabel })
+            m.Visibility = other ? Visibility.Collapsed : Visibility.Visible;
         WandOptions.Visibility = tool == CanvasTool.MagicWand ? Visibility.Visible : Visibility.Collapsed;
         SelectHint.Text = tool switch
         {
             CanvasTool.PolygonLasso => "Click corners · click the first one or Enter to close · Backspace: undo a point · Esc: cancel",
             CanvasTool.MagicWand => "Click a colour · Shift adds, Alt subtracts",
+            CanvasTool.Move => "Drag to move the layer (with a selection: the selected pixels) · arrow keys nudge, Shift+arrow 10 px · Ctrl+T free transform",
+            CanvasTool.Crop => "Drag the part to keep · Enter crops · Esc cancels",
             _ => "Shift adds, Alt subtracts, Shift+Alt intersects · a click without dragging deselects",
         };
         _host.Invalidate();
@@ -248,6 +256,19 @@ public partial class MainWindow : Window
             case Key.Back when alt: Fill_Click(this, e); break;
             case Key.Back when _canvas.PolygonInProgress: _canvas.UndoPolygonPoint(); break;
             case Key.Enter when _canvas.PolygonInProgress: _canvas.FinishPolygon(); break;
+            case Key.Enter when _canvas.TransformActive: _canvas.ApplyTransform(); break;
+            case Key.Enter when _canvas.CropPending: _canvas.ApplyCrop(); break;
+            case Key.T when ctrl: _canvas.BeginTransform(); break;
+            case Key.C when ctrl && alt: CanvasSize_Click(this, e); break;
+            case Key.I when ctrl && alt: ImageSize_Click(this, e); break;
+            case Key.Left or Key.Right or Key.Up or Key.Down when _canvas.Tool == CanvasTool.Move && !ctrl:
+            {
+                int step = shift ? 10 : 1;
+                _canvas.Nudge(key == Key.Left ? -step : key == Key.Right ? step : 0, key == Key.Up ? -step : key == Key.Down ? step : 0);
+                break;
+            }
+            case Key.V when !ctrl: SelectTool(MoveTool); break;
+            case Key.C when !ctrl && !alt: SelectTool(CropTool); break;
             case Key.M when shift: _canvas.ToggleMirror(); break;
             case Key.M: CycleTool(RectSelTool, EllipseSelTool); break;
             case Key.L: CycleTool(LassoTool, PolyLassoTool); break;
@@ -263,7 +284,7 @@ public partial class MainWindow : Window
             case Key.OemCloseBrackets when shift: Option(b => b with { Hardness = Math.Min(1, b.Hardness + 0.1f) }); break;
             case Key.OemOpenBrackets: Option(b => b with { Size = Math.Max(SizeMin, MathF.Round(b.Size / 1.15f, 1)) }); break;
             case Key.OemCloseBrackets: Option(b => b with { Size = Math.Min(SizeMax, MathF.Round(b.Size * 1.15f + 0.5f, 1)) }); break;
-            case Key.Escape: _canvas.CancelStroke(); _canvas.CancelSelectionDrag(); break;
+            case Key.Escape: _canvas.CancelStroke(); _canvas.CancelSelectionDrag(); _canvas.CancelTransform(); _canvas.CancelCrop(); break;
             default: e.Handled = false; break;
         }
     }
@@ -431,6 +452,7 @@ public partial class MainWindow : Window
         "M  rectangle / ellipse selection        L  lasso / polygon lasso        W  magic wand        Shift adds, Alt subtracts\n" +
         "Ctrl+A  select all        Ctrl+D  deselect        Ctrl+Shift+I  invert        Shift+F6  feather        Del  delete        Alt+Backspace  fill\n" +
         "Ctrl+X / C / V  cut / copy / paste as new layer        Ctrl+Shift+C  copy merged\n" +
+        "V  move (arrows nudge)        Ctrl+T  free transform (Enter applies, Esc cancels)        C  crop        Ctrl+Alt+C  canvas size        Ctrl+Alt+I  image size\n" +
         "Ctrl+N  new        Ctrl+O  open        Ctrl+S  save        Ctrl+Shift+S  save as        Ctrl+Shift+E  export",
         "Keyboard shortcuts", MessageBoxButton.OK, MessageBoxImage.None);
 

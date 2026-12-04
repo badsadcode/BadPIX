@@ -6,7 +6,7 @@ using Vortice.Direct3D11;
 
 namespace BadPix.Canvas;
 
-public enum CanvasTool { Brush, Eraser, Hand, Rotate, Eyedropper, SelectRect, SelectEllipse, Lasso, PolygonLasso, MagicWand }
+public enum CanvasTool { Brush, Eraser, Hand, Rotate, Eyedropper, SelectRect, SelectEllipse, Lasso, PolygonLasso, MagicWand, Move, Crop }
 
 /// <summary>
 /// Turns canvas input into edits and view changes: painting, erasing, panning, rotating, zooming, colour picking.
@@ -20,7 +20,7 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     private bool _fitPending = true;
 
     // the drag in progress
-    private enum Drag { None, Stroke, Pan, Rotate, Pick, SelectShape, Lasso }
+    private enum Drag { None, Stroke, Pan, Rotate, Pick, SelectShape, Lasso, Move, Transform, Crop }
     private Drag _drag;
     private PointerButton _dragButton;
     private StrokeBuilder? _stroke;
@@ -105,10 +105,16 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
 
     private bool ApplyHistory(Func<IHistoryTarget, HistoryStep?> op)
     {
-        if (_drag == Drag.Stroke) return false;
+        if (_drag != Drag.None) return false;
+        if (_transform != null) CancelTransform();
+        if (CropPending) CancelCrop();
         var step = op(this);
         if (step == null) return false;
-        if (step.StackBefore != null) { _gpu!.SyncLayers(); _gpu.SetSelection(Document.Selection); LayersChanged?.Invoke(); }
+        if (step.StackBefore != null)
+        {
+            if (!EnsureGpuSize()) { _gpu!.SyncLayers(); _gpu.SetSelection(Document.Selection); }
+            LayersChanged?.Invoke();
+        }
         _host.Invalidate();
         DocumentEdited?.Invoke();
         return true;
@@ -132,6 +138,7 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     {
         if (step == null) return false;
         Document.History.Push(step);
+        if (EnsureGpuSize()) { _host.Invalidate(); LayersChanged?.Invoke(); DocumentEdited?.Invoke(); return true; }
         _gpu!.SyncLayers();
         _gpu.SetSelection(Document.Selection);
         foreach (var t in step.Tiles) if (t.Target is { } ts) _gpu.Upload(t.Layer, t.Key, ts.Get(t.Key), t.Mask);
@@ -142,6 +149,20 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     }
 
     /// <summary>Makes <paramref name="layer"/> active; <paramref name="mask"/> picks what brushes paint: its mask or its pixels.</summary>
+    /// <summary>
+    /// After crop / canvas size / image size / rotate (or undoing one) the canvas has a new size: the GPU copy is
+    /// rebuilt for it and the view refitted. Returns true when that happened.
+    /// </summary>
+    private bool EnsureGpuSize()
+    {
+        if (_gpu == null || _gpu.Size == (Document.Width, Document.Height)) return false;
+        _gpu.Dispose();
+        _gpu = new DocumentGpu(_renderer, Document);
+        _gpu.SetSelection(Document.Selection);
+        Fit();
+        return true;
+    }
+
     public void SelectLayer(Layer layer, bool mask = false)
     {
         if (_drag == Drag.Stroke) return;
@@ -193,6 +214,7 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
         _last = p;
         _hover = p;
         _dragButton = button;
+        if (_transform != null && button == PointerButton.Primary) { TransformDown(s); return; }
         var tool = button switch
         {
             PointerButton.Middle => CanvasTool.Hand,
@@ -227,6 +249,8 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
             case CanvasTool.SelectRect or CanvasTool.SelectEllipse or CanvasTool.Lasso or CanvasTool.PolygonLasso or CanvasTool.MagicWand:
                 SelectionDown(tool, s);
                 break;
+            case CanvasTool.Move: MoveDown(s); break;
+            case CanvasTool.Crop: CropDown(s); break;
         }
     }
 
@@ -247,6 +271,9 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
             }
             case Drag.Pick: Pick(p); break;
             case Drag.SelectShape or Drag.Lasso: SelectionMove(s); break;
+            case Drag.Move: MoveDrag(s); break;
+            case Drag.Transform: TransformDrag(s); break;
+            case Drag.Crop: CropDrag(s); break;
             default: _host.Invalidate(); break; // brush outline follows the pointer
         }
         _last = p;
@@ -257,6 +284,7 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     {
         if (button != _dragButton) return;
         if (_drag is Drag.SelectShape or Drag.Lasso) SelectionUp(s);
+        if (_drag == Drag.Move) MoveUp();
         if (_drag == Drag.Stroke)
         {
             AddToStroke(s);
@@ -282,7 +310,13 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
         else View.ZoomAround(anchor, Math.Pow(1.2, delta / 120.0));
     }
 
-    void ICanvasInput.Cancel() { CancelStroke(); CancelSelectionDrag(); }
+    void ICanvasInput.Cancel()
+    {
+        CancelStroke();
+        CancelSelectionDrag();
+        if (_drag == Drag.Move) MoveUp();
+        if (_drag is Drag.Transform or Drag.Crop) _drag = Drag.None;
+    }
 
     private void AddToStroke(InputSample s)
     {
@@ -327,20 +361,23 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
 
     // ------------------------------------------------------------------ drawing
 
-    private bool ShowsOutline => (EffectiveTool is CanvasTool.Brush or CanvasTool.Eraser) && _drag is Drag.None or Drag.Stroke;
+    private bool ShowsOutline => _transform == null && (EffectiveTool is CanvasTool.Brush or CanvasTool.Eraser) && _drag is Drag.None or Drag.Stroke;
 
     private CanvasCursor CurrentCursor => _drag switch
     {
         Drag.Pan => CanvasCursor.Move,
         Drag.Rotate => CanvasCursor.Move,
         Drag.Pick => CanvasCursor.Cross,
+        Drag.Move or Drag.Transform => CanvasCursor.Move,
         _ => EffectiveTool switch
         {
             CanvasTool.Brush or CanvasTool.Eraser => Brush.Size * View.Zoom >= 6 ? CanvasCursor.None : CanvasCursor.Cross,
             CanvasTool.Hand => CanvasCursor.Hand,
             CanvasTool.Rotate => CanvasCursor.Move,
             CanvasTool.Eyedropper => CanvasCursor.Cross,
-            CanvasTool.SelectRect or CanvasTool.SelectEllipse or CanvasTool.Lasso or CanvasTool.PolygonLasso or CanvasTool.MagicWand => CanvasCursor.Cross,
+            _ when _transform != null => CanvasCursor.Move,
+            CanvasTool.SelectRect or CanvasTool.SelectEllipse or CanvasTool.Lasso or CanvasTool.PolygonLasso or CanvasTool.MagicWand or CanvasTool.Crop => CanvasCursor.Cross,
+            CanvasTool.Move => CanvasCursor.Move,
             _ => CanvasCursor.Arrow,
         },
     };
@@ -351,7 +388,8 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
         float radius = (float)(Brush.Size * 0.5 * View.Zoom);
         var cursor = ShowsOutline && radius >= 3 ? _hover : null;
         var (outlines, closed) = SelectionOutlines();
-        _gpu?.Render(target, new DisplayState(View, width, height, cursor, radius, (0.12f, 0.115f, 0.14f), _antPhase, outlines, closed));
+        if (TransformOutlines() is { } t) { outlines = t; closed = true; }
+        _gpu?.Render(target, new DisplayState(View, width, height, cursor, radius, (0.12f, 0.115f, 0.14f), _antPhase, outlines, closed, CropOverlay()));
     }
 
     public void Dispose()

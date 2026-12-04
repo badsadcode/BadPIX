@@ -112,6 +112,19 @@
                     <Separator/>
                     <MenuItem Header="_Delete selected" InputGestureText="Del" Click="DeleteSel_Click"/>
                     <MenuItem Header="_Fill with colour" InputGestureText="Alt+Backspace" Click="Fill_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Free _transform" InputGestureText="Ctrl+T" Click="Transform_Click"/>
+                </MenuItem>
+                <MenuItem Header="_Image">
+                    <MenuItem Header="_Crop to selection" Click="CropToSel_Click"/>
+                    <MenuItem Header="Canvas _size…" InputGestureText="Ctrl+Alt+C" Click="CanvasSize_Click"/>
+                    <MenuItem Header="_Image size…" InputGestureText="Ctrl+Alt+I" Click="ImageSize_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Rotate 90° _right" Click="RotCanvasRight_Click"/>
+                    <MenuItem Header="Rotate 90° _left" Click="RotCanvasLeft_Click"/>
+                    <MenuItem Header="Rotate 180°" Click="RotCanvas180_Click"/>
+                    <MenuItem Header="Flip _horizontally" Click="FlipCanvasH_Click"/>
+                    <MenuItem Header="Flip _vertically" Click="FlipCanvasV_Click"/>
                 </MenuItem>
                 <MenuItem Header="_Select">
                     <MenuItem Header="_All" InputGestureText="Ctrl+A" Click="SelectAll_Click"/>
@@ -197,7 +210,7 @@
             <Grid>
             <WrapPanel x:Name="SelectOptions" Orientation="Horizontal" MinHeight="44" Margin="0,2,0,2" Visibility="Collapsed">
                 <TextBlock x:Name="SelectToolName" Text="Selection" FontWeight="SemiBold" VerticalAlignment="Center" Margin="14,0,4,0" Width="110"/>
-                <TextBlock Text="Mode" Style="{StaticResource OptLabel}"/>
+                <TextBlock x:Name="SelModeLabel" Text="Mode" Style="{StaticResource OptLabel}"/>
                 <RadioButton x:Name="ModeReplace" Content="New" GroupName="SelMode" IsChecked="True" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="New selection" Checked="SelMode_Checked"/>
                 <RadioButton x:Name="ModeAdd" Content="Add" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Add to the selection (or hold Shift)" Checked="SelMode_Checked"/>
                 <RadioButton x:Name="ModeSubtract" Content="Subtract" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Take away from the selection (or hold Alt)" Checked="SelMode_Checked"/>
@@ -250,6 +263,8 @@
                     <RadioButton x:Name="HandTool" Style="{StaticResource ToolButton}" Content="&#xE7C9;" ToolTip="Hand: move the view (H) — or hold Space, or middle mouse" Checked="Tool_Checked"/>
                     <RadioButton x:Name="RotateTool" Style="{StaticResource ToolButton}" Content="&#xE7AD;" ToolTip="Rotate the view — or hold R, or Shift+wheel" Checked="Tool_Checked"/>
                     <Border Height="1" Background="{StaticResource BorderBrush}" Margin="4,4,4,10"/>
+                    <RadioButton x:Name="MoveTool" Style="{StaticResource ToolButton}" Content="&#xE7C2;" ToolTip="Move (V): drag the layer, or the selected pixels · arrows nudge · Ctrl+T free transform" Checked="Tool_Checked"/>
+                    <RadioButton x:Name="CropTool" Style="{StaticResource ToolButton}" Content="&#xE7A8;" ToolTip="Crop (C): drag the part to keep, Enter crops" Checked="Tool_Checked"/>
                     <RadioButton x:Name="RectSelTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="⬚" ToolTip="Rectangle selection (M) — Shift while dragging: square" Checked="Tool_Checked"/>
                     <RadioButton x:Name="EllipseSelTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="◌" ToolTip="Ellipse selection (M again) — Shift while dragging: circle" Checked="Tool_Checked"/>
                     <RadioButton x:Name="LassoTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="➰" ToolTip="Lasso: draw around something (L)" Checked="Tool_Checked"/>

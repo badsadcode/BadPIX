@@ -22,8 +22,9 @@ public sealed class Document
 
     /// <summary>Stable identity (autosave files are named after it).</summary>
     public Guid Id { get; init; } = Guid.NewGuid();
-    public int Width { get; }
-    public int Height { get; }
+    /// <summary>Canvas size. Changes only through crop / canvas size / image size / rotate (undoable).</summary>
+    public int Width { get; private set; }
+    public int Height { get; private set; }
     public int TilesX => Tile.CountFor(Width);
     public int TilesY => Tile.CountFor(Height);
 
@@ -100,7 +101,7 @@ public sealed class Document
     public Selection? Selection { get; set; }
 
     public LayerStackState CaptureStack() =>
-        new(_layers.ToList(), AllLayers().Select(LayerState.Of).ToList(), ActiveLayer.Id, EditMask, Selection);
+        new(_layers.ToList(), AllLayers().Select(LayerState.Of).ToList(), ActiveLayer.Id, EditMask, Selection, Width, Height);
 
     public void RestoreStack(LayerStackState s)
     {
@@ -110,7 +111,17 @@ public sealed class Document
         _active = AllLayers().FirstOrDefault(l => l.Id == s.ActiveId) ?? _layers.LastOrDefault();
         _editMask = s.EditMask;
         Selection = s.Selection;
+        if (s.Width > 0 && s.Height > 0) { Width = s.Width; Height = s.Height; }
         ActiveLayerChanged?.Invoke();
+    }
+
+    /// <summary>Sets the canvas size without recording history (canvas operations record it in their step).</summary>
+    internal void SetSizeRaw(int width, int height)
+    {
+        if (width < 1 || height < 1 || width > MaxEdge || height > MaxEdge)
+            throw new ArgumentOutOfRangeException(nameof(width), $"A canvas must be 1 to {MaxEdge} pixels on each side.");
+        Width = width;
+        Height = height;
     }
 
     /// <summary>Adds a layer at the top level without recording history (building documents, loading files).</summary>

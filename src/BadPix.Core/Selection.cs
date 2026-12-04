@@ -32,7 +32,7 @@ public sealed class Selection
     {
         if (x < 0 || y < 0 || x >= Width || y >= Height) return 0;
         var t = _tiles.Get(new TileKey(x / Tile.Size, y / Tile.Size));
-        return t == null ? (byte)0 : t.Pixels[(y % Tile.Size) * Tile.Stride + (x % Tile.Size) * 4 + 2];
+        return t == null ? (byte)0 : t.Pixels[(y % Tile.Size) * Tile.Stride + (x % Tile.Size) * 4 + 3];
     }
 
     /// <summary>Bounding box of everything selected (inclusive pixel coordinates), or null when nothing is.</summary>
@@ -45,7 +45,7 @@ public sealed class Selection
             for (int y = 0; y < Tile.Size; y++)
             for (int x = 0; x < Tile.Size; x++)
             {
-                if (p[y * Tile.Stride + x * 4 + 2] == 0) continue;
+                if (p[y * Tile.Stride + x * 4 + 3] == 0) continue;
                 int dx = k.X * Tile.Size + x, dy = k.Y * Tile.Size + y;
                 if (dx < x0) x0 = dx; if (dy < y0) y0 = dy; if (dx > x1) x1 = dx; if (dy > y1) y1 = dy;
             }
@@ -68,7 +68,7 @@ public sealed class Selection
         var t = _tiles.Get(k);
         if (t == null) return v;
         var p = t.Pixels;
-        for (int i = 0; i < v.Length; i++) v[i] = p[i * 4 + 2];
+        for (int i = 0; i < v.Length; i++) v[i] = p[i * 4 + 3];
         return v;
     }
 
@@ -81,6 +81,34 @@ public sealed class Selection
         for (int i = 0; i < values.Length; i++) { byte b = values[i]; px[i * 4] = b; px[i * 4 + 1] = b; px[i * 4 + 2] = b; px[i * 4 + 3] = b; }
         return TileData.Wrap(px);
     }
+
+    /// <summary>
+    /// The selection moved / scaled / rotated / distorted by <paramref name="transform"/> onto a canvas of the given
+    /// size (with smooth edges where it is resampled). Null when nothing stays selected.
+    /// </summary>
+    public Selection? Transformed(Homography transform, int newW, int newH)
+    {
+        var moved = Resample.Transform(_tiles, Width, Height, transform, newW, newH);
+        return FromAlpha(moved, newW, newH);
+    }
+
+    /// <summary>A selection from tiles whose alpha holds the value (after resampling the colour channels may not).</summary>
+    internal static Selection? FromAlpha(IEnumerable<KeyValuePair<TileKey, TileData?>> tiles, int w, int h)
+    {
+        var list = new List<KeyValuePair<TileKey, byte[]>>();
+        foreach (var (k, t) in tiles)
+        {
+            if (t == null) continue;
+            var v = new byte[Tile.Size * Tile.Size];
+            var p = t.Pixels;
+            for (int i = 0; i < v.Length; i++) v[i] = p[i * 4 + 3];
+            list.Add(new(k, v));
+        }
+        var s = FromValues(w, h, list);
+        return s.IsEmpty ? null : s;
+    }
+
+    internal TileSet TileSet => _tiles;
 
     /// <summary>Everything on the canvas.</summary>
     public static Selection All(int width, int height)

@@ -65,3 +65,12 @@ cut/copy/paste (PNG with transparency, other apps' images too), mask from select
 a stroke, Delete.
 **Bloopers:** the new tool icons came out as empty boxes (the icon font has no ⬚ ◌ ➰ ⬠ ✦), and "the stroke was
 painted at 90 % opacity" fooled a test expectation for the second time this week.
+
+## #8 · 2026-12-04 · "Everything can be bent"
+
+**Built:** move tool (layers and selected pixels, arrow nudges), free transform (scale, rotate, stretch, perspective,
+live GPU preview through the inverse transform), crop tool and crop to selection, canvas size with anchor, image size,
+rotate and flip the canvas. Canvas size is now undoable state. 82 tests, including GPU preview vs applied result.
+**Not checked by hand yet:** Tom was busy in Explorer, so this round rests on the automated tests.
+**Bloopers:** a test called `(0, 0, 255)` "red" (it's blue: R, G, B), and another compared the invisible colour of fully
+transparent pixels, which isn't kept.

@@ -18,7 +18,8 @@ public readonly record struct DisplayState(
     (float R, float G, float B) Workspace,
     uint AntPhase = 0,
     IReadOnlyList<IReadOnlyList<Vector2>>? Outlines = null,
-    bool CloseOutlines = true);
+    bool CloseOutlines = true,
+    (float X0, float Y0, float X1, float Y1)? Crop = null);
 
 /// <summary>The GPU has no room for more layer tiles (see <see cref="DocumentGpu.MaxSlots"/>).</summary>
 public sealed class GpuTileBudgetException(string message) : Exception(message);
@@ -85,6 +86,10 @@ public sealed class DocumentGpu : IDisposable
     private Layer? _strokeLayer;
     private bool _strokeOnMask;
 
+    // the live move / transform preview
+    private HashSet<Layer> _previewLayers = [];
+    private Homography _previewInverse = Homography.Identity;
+
     private ID3D11Device Device => _r.Gpu.Device;
     private ID3D11DeviceContext Ctx => _r.Gpu.Context;
 
@@ -93,6 +98,7 @@ public sealed class DocumentGpu : IDisposable
         _r = renderer;
         _doc = doc;
         _tileCount = doc.TilesX * doc.TilesY;
+        Size = (doc.Width, doc.Height);
         if (_tileCount > MaxCanvasTiles)
             throw new NotSupportedException($"This canvas needs {_tileCount} tiles; this version of BadPIX handles up to {MaxCanvasTiles} " +
                 "(roughly 11500×11500 pixels). Bigger canvases are planned.");
@@ -140,6 +146,8 @@ public sealed class DocumentGpu : IDisposable
     }
 
     public bool StrokeActive => _strokeBrush != null;
+    /// <summary>The canvas size this GPU copy was made for (a crop or resize needs a new one).</summary>
+    public (int Width, int Height) Size { get; private set; }
     /// <summary>Layer tiles currently on the GPU (all layers), for diagnostics.</summary>
     public int UsedSlots => _nextSlot - _freeSlots.Count;
 
@@ -197,6 +205,18 @@ public sealed class DocumentGpu : IDisposable
                 Ctx.UpdateSubresource(Page(slot).Tex, (uint)(slot % PageSlots), null, (nint)p, Tile.Stride, 0);
         }
         _dirtyTiles.Add(ti);
+    }
+
+    /// <summary>
+    /// Shows <paramref name="layers"/> moved/transformed by <paramref name="transform"/> (source → document) without
+    /// touching their pixels: the live preview of the move tool and free transform. Null ends the preview.
+    /// </summary>
+    public void SetPreviewTransform(IEnumerable<Layer>? layers, Homography transform)
+    {
+        _previewLayers = layers == null ? [] : [.. layers];
+        _previewInverse = layers == null ? Homography.Identity : transform.Inverse();
+        _stackDirty = true;
+        InvalidateAll();
     }
 
     /// <summary>Shows <paramref name="selection"/> (marching ants) and clips painting to it. Cheap when unchanged.</summary>
@@ -302,11 +322,20 @@ public sealed class DocumentGpu : IDisposable
                 }
                 else
                 {
-                    ops.Add(new OpGpu
+                    var op = new OpGpu
                     {
                         Kind = OpGpu.Layer, Ind = offsets[(l, false)], MaskInd = maskInd, Opacity = l.Opacity, Blend = (uint)l.Blend,
                         Flags = (l.LockAlpha ? OpGpu.FlagLockAlpha : 0) | strokeFlags,
-                    });
+                    };
+                    if (_previewLayers.Contains(l))
+                    {
+                        var m = _previewInverse;
+                        op.Flags |= OpGpu.FlagTransformed;
+                        (op.I0, op.I1, op.I2) = ((float)m.A, (float)m.B, (float)m.C);
+                        (op.I4, op.I5, op.I6) = ((float)m.D, (float)m.E, (float)m.F);
+                        (op.I8, op.I9, op.I10) = ((float)m.G, (float)m.H, (float)m.I);
+                    }
+                    ops.Add(op);
                 }
             }
         }
@@ -590,6 +619,7 @@ public sealed class DocumentGpu : IDisposable
             Nearest = zoom >= 3 ? 1u : 0u, HasSel = _selShown != null ? 1u : 0u, AntPhase = s.AntPhase,
             CursorX = s.Cursor?.X ?? 0, CursorY = s.Cursor?.Y ?? 0, CursorRadius = s.CursorRadius, CursorVisible = s.Cursor != null ? 1 : 0,
             WorkR = s.Workspace.R, WorkG = s.Workspace.G, WorkB = s.Workspace.B, WorkA = 1,
+            CropX0 = s.Crop?.X0 ?? 0, CropY0 = s.Crop?.Y0 ?? 0, CropX1 = s.Crop?.X1 ?? -1, CropY1 = s.Crop?.Y1 ?? -1,
         };
         Ctx.UpdateSubresource(in cb, _r.DisplayConstants);
         Ctx.OMSetRenderTargets(target);

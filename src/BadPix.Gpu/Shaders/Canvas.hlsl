@@ -166,8 +166,12 @@ struct Op
     uint  MaskInd;   // mask table, or NO_TABLE
     float Opacity;
     uint  Blend;
-    uint  Flags;     // 1 = alpha locked, 2 = pass-through group, 4 = live stroke on pixels, 8 = live stroke on mask
+    uint  Flags;     // 1 = alpha locked, 2 = pass-through group, 4 = live stroke on pixels, 8 = live stroke on mask,
+                     // 16 = shown through a transform (move / free transform preview)
     uint2 Pad;
+    float4 InvRow0;  // document -> source transform rows (projective), used with flag 16
+    float4 InvRow1;
+    float4 InvRow2;
 };
 
 cbuffer CompositeConstants : register(b0)
@@ -231,6 +235,36 @@ float4 LerpPremul(float4 a, float4 b, float t)
     return float4(rgb, pa);
 }
 
+// A layer/mask pixel at document coordinates, across tiles; outside: transparent (pixels) or white (masks).
+float4 LoadDoc(uint ind, int2 p, bool white)
+{
+    float4 def = white ? float4(1, 1, 1, 1) : float4(0, 0, 0, 0);
+    if (p.x < 0 || p.y < 0 || p.x >= CDocW || p.y >= CDocH) return def;
+    uint t = ((uint)p.y / TILE) * CTilesX + (uint)p.x / TILE;
+    uint slot = Indirect[ind + t];
+    return slot != 0 ? LoadSlot(slot - 1, p % TILE) : def;
+}
+
+// Bilinear on premultiplied values at a document point (pixel centres at +0.5): mirror of BadPix.Core Resample.Bilinear.
+float4 SampleDoc(uint ind, float2 q, bool white)
+{
+    float2 f = q - 0.5;
+    int2 b = (int2)floor(f);
+    float2 t = f - b;
+    float4 c00 = LoadDoc(ind, b, white), c10 = LoadDoc(ind, b + int2(1, 0), white);
+    float4 c01 = LoadDoc(ind, b + int2(0, 1), white), c11 = LoadDoc(ind, b + int2(1, 1), white);
+    float4 p = float4(c00.rgb * c00.a, c00.a) * (1 - t.x) * (1 - t.y) + float4(c10.rgb * c10.a, c10.a) * t.x * (1 - t.y)
+             + float4(c01.rgb * c01.a, c01.a) * (1 - t.x) * t.y + float4(c11.rgb * c11.a, c11.a) * t.x * t.y;
+    return p.a > 0 ? float4(p.rgb / p.a, p.a) : float4(0, 0, 0, 0);
+}
+
+float2 SourcePoint(Op op, float2 d)
+{
+    float3 h = float3(d, 1);
+    float w = dot(op.InvRow2.xyz, h);
+    return float2(dot(op.InvRow0.xyz, h), dot(op.InvRow1.xyz, h)) / w;
+}
+
 float MaskValue(Op op, uint tile, int2 local)
 {
     if (op.MaskInd == NO_TABLE) return 1;
@@ -255,7 +289,15 @@ void CSComposite(uint3 id : SV_DispatchThreadID)
         for (uint i = 0; i < COpCount; i++)
         {
             Op op = Ops[i];
-            if (op.Kind == OP_LAYER)
+            if (op.Kind == OP_LAYER && (op.Flags & 16) != 0)
+            {
+                // Previewing a move / transform: sample the layer (and its mask) through the inverse transform.
+                float2 q = SourcePoint(op, (float2)p + 0.5);
+                float4 c = SampleDoc(op.Ind, q, false);
+                float m = op.MaskInd == NO_TABLE ? 1 : SampleDoc(op.MaskInd, q, true).r;
+                if (c.a > 0) acc = Over(acc, c, op.Blend, op.Opacity * m);
+            }
+            else if (op.Kind == OP_LAYER)
             {
                 uint slot = Indirect[op.Ind + tile];
                 float4 c = slot != 0 ? LoadSlot(slot - 1, local) : float4(0, 0, 0, 0);
@@ -297,6 +339,7 @@ cbuffer DisplayConstants : register(b0)
     uint   DispPad;
     float4 Cursor;        // x, y (window pixels), radius (window pixels), visible
     float4 Workspace;     // colour around the canvas
+    float4 CropRect;      // document rectangle kept by the crop tool (x0, y0, x1, y1); x1 < x0 = no crop shown
 };
 
 Texture2DArray<float4> Composite : register(t0);
@@ -362,6 +405,9 @@ float4 PSDisplay(VSOut i) : SV_Target
         }
         rgb = pm.rgb + checker * (1 - pm.a);
     }
+    // Crop tool: everything that will be cut away is dimmed.
+    if (CropRect.z > CropRect.x && (doc.x < CropRect.x || doc.y < CropRect.y || doc.x >= CropRect.z || doc.y >= CropRect.w))
+        rgb *= 0.35;
 
     // Marching ants: where this screen pixel and its right or lower neighbour fall on different sides of the edge.
     if (HasSel != 0)

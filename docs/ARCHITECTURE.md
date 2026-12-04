@@ -523,3 +523,20 @@ transparency) plus a plain bitmap, and BadPIX's own copies paste back in place.
 
 Known limits: no quick-mask painting mode yet; feather/grow/shrink work on the whole canvas on the CPU (fine to 4K,
 slower at 8K); M (rectangle selection) replaced M for mirror view, which is now Shift+M.
+
+## Implementation status (increment 3b: move, transform, crop, resize, 2026-12-04)
+
+Every geometric change is a projective transform (`Homography`, 3×3): move, scale, rotate, stretch and perspective.
+Applying one resamples on the CPU (`Resample.Transform`: bilinear on premultiplied values; integer moves copy exactly);
+the live preview is the composite shader sampling the same way through the inverse transform (op flag 16), so what you
+see while dragging is what you get (tested: ≤ 2 levels apart). Moving or transforming selected pixels lifts them into
+a temporary floating layer (not in the history) and drops them back as one step from before the lift.
+
+Crop, canvas size, image size and canvas rotate/flip change the document size, which is now part of the undoable
+state; a size change rebuilds the GPU copy. Image size uses a separable tent filter on premultiplied values (bilinear
+when enlarging, area average when shrinking). Canvas-wide operations work on whole-layer buffers: fine to 4K, heavy at
+8K+.
+
+Known limits: transforms are bilinear (no supersampling when shrinking a layer a lot); the crop tool has no handles to
+adjust the rectangle after dragging (drag again); with a real keyboard, Shift/Ctrl modifiers drive constrain and
+perspective (automation couldn't hold them, so they're tested by hand only).
