@@ -92,7 +92,7 @@ No phone? No problem. BadPIX works perfectly fine without it.
 
 | | |
 |---|---|
-| 🖌️ Painting | Round brush and eraser with size, opacity, flow, hardness, smoothing; pen pressure for size and/or flow; the pen's eraser end erases |
+| 🖌️ Painting | Eleven brushes in a Brushes panel (hard and soft round, airbrush, pencil, ink, marker, charcoal, chalk, bristle, splatter, textured): shaped tips, paper and canvas grain, tips that follow the stroke, a little randomness; size, opacity, flow, hardness, smoothing; pen pressure for size and/or flow; the pen's eraser end erases |
 | ✋ Moving around | Zoom at the cursor, pan, rotate and mirror the view, fit and 100 % |
 | 🥞 Layers | Add, duplicate, delete, reorder, hide, rename; opacity; 13 blend modes (multiply, screen, overlay…); lock transparency or pixels; merge down; flatten |
 | ⬚ Selections | Rectangle, ellipse, lasso, polygon lasso, magic wand; add / subtract / intersect; select all, invert, feather, grow, shrink. Painting stays inside the selection. Delete, fill, cut, copy and paste (also images from other apps), mask from selection |

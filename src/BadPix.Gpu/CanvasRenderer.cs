@@ -78,6 +78,8 @@ internal struct DabCB
     public float CenterX, CenterY, Radius, Hardness;
     public float Flow; public uint TilesX; public int OriginX, OriginY;
     public int SizeX, SizeY, DocW, DocH;
+    public float Cos, Sin, Roundness, Lod;           // tip frame (BrushMath.DabCoverage)
+    public uint UseTip, TipSize, TipLevels, Pad;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -85,6 +87,8 @@ internal struct MergeCB
 {
     public float R, G, B, Opacity;
     public uint MaskSlice, Mode, LockAlpha, UseSel;
+    public float GrainScale, GrainStrength; public uint GrainOn; public int TileX0;   // paper grain; tile origin in document pixels
+    public int TileY0, Pad1, Pad2, Pad3;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -93,6 +97,7 @@ internal struct CompositeCB
     public uint TilesX; public int DocW, DocH; public uint OpCount;
     public uint StrokeMode; public float StrokeOpacity; public uint UseSel, TilesY;
     public float StrokeR, StrokeG, StrokeB, StrokeA;
+    public float GrainScale, GrainStrength; public uint GrainOn, Pad2;
 }
 
 /// <summary>Matches struct Op in the shader: one step of the flattened layer tree.</summary>

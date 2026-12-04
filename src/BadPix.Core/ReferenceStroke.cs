@@ -8,6 +8,8 @@ namespace BadPix.Core;
 public sealed class ReferenceStroke(Document doc, Layer layer, BrushSettings brush, bool mask = false)
 {
     private readonly Dictionary<TileKey, float[]> _mask = [];
+    private readonly BrushTip? _tip = BrushTip.Get(brush.Tip);
+    private readonly Grain? _grain = Grain.Get(brush.Grain);
 
     public IReadOnlyCollection<TileKey> TouchedTiles => _mask.Keys;
 
@@ -16,11 +18,11 @@ public sealed class ReferenceStroke(Document doc, Layer layer, BrushSettings bru
         // Pixel (x, y) covers [x, x+1); its centre is at x + 0.5.
         int x0 = Math.Max(0, (int)MathF.Floor(d.X - d.Radius - 1)), x1 = Math.Min(doc.Width - 1, (int)MathF.Ceiling(d.X + d.Radius + 1));
         int y0 = Math.Max(0, (int)MathF.Floor(d.Y - d.Radius - 1)), y1 = Math.Min(doc.Height - 1, (int)MathF.Ceiling(d.Y + d.Radius + 1));
+        float lod = _tip?.LodFor(d.Radius) ?? 0;
         for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++)
         {
-            float dx = x + 0.5f - d.X, dy = y + 0.5f - d.Y;
-            float cov = BrushMath.Coverage(MathF.Sqrt(dx * dx + dy * dy), d.Radius, d.Hardness);
+            float cov = BrushMath.DabCoverage(d, _tip, lod, x + 0.5f, y + 0.5f);
             if (cov <= 0) continue;
             var key = new TileKey(x / Tile.Size, y / Tile.Size);
             if (!_mask.TryGetValue(key, out var m)) _mask[key] = m = new float[Tile.Size * Tile.Size];
@@ -49,6 +51,7 @@ public sealed class ReferenceStroke(Document doc, Layer layer, BrushSettings bru
             for (int i = 0; i < strokeMask.Length; i++)
             {
                 float sa = strokeMask[i] * brush.Opacity * (sel != null ? sel[i] / 255f : 1f); // painting stays inside the selection
+                sa *= Grain.Factor(_grain, key.X * Tile.Size + i % Tile.Size + 0.5f, key.Y * Tile.Size + i / Tile.Size + 0.5f, brush.GrainScale, brush.GrainStrength);
                 if (sa <= 0) continue;
                 int o = i * 4;
                 var (r, g, b, a) = BrushMath.Merge(Px.F(px[o]), Px.F(px[o + 1]), Px.F(px[o + 2]), Px.F(px[o + 3]), sa, brush.Mode, cr, cg, cb, lockAlpha);

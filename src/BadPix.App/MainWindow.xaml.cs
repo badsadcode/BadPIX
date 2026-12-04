@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private readonly ColorPicker _picker = new();
     private readonly LayersPanel _layers = new();
     private readonly AdjustmentsPanel _adjustments = new();
+    private readonly BrushesPanel _brushes = new();
     private readonly PenDiagnosticsPanel _diagnostics = new();
     private readonly Dictionary<CanvasTool, RadioButton> _toolButtons = [];
     private readonly DispatcherTimer _diagTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
@@ -56,7 +57,16 @@ public partial class MainWindow : Window
             LoadLayout(), e => OnKeyDown(this, e));
         DockSlot.Child = _dock;
 
-        _canvas.Brush = new BrushSettings { Size = 24, Opacity = 1, Flow = 1, Hardness = 0.8f, Color = (20, 18, 24) };
+        _canvas.Brush = BrushLibrary.All[0] with { Color = (20, 18, 24) };
+        _brushes.ShowCurrent(_canvas.Brush.Name);
+        _brushes.Picked += preset =>
+        {
+            _canvas.Brush = BrushLibrary.Apply(_canvas.Brush, preset);
+            SyncOptionsFromBrush();
+            _brushes.ShowCurrent(preset.Name);
+            if (_canvas.Tool is not (CanvasTool.Brush or CanvasTool.Eraser)) SetTool(CanvasTool.Brush);
+            else ToolName.Text = ToolList.For(_canvas.Tool).Name + " · " + preset.Name;
+        };
         _picker.SetColor(Color.FromRgb(20, 18, 24), raise: false);
         SyncOptionsFromBrush();
         WireOptions();
@@ -130,6 +140,7 @@ public partial class MainWindow : Window
     private IEnumerable<PanelDef> PanelDefs() =>
     [
         new("colour", "Colour", _picker, DockZone.Right),
+        new("brushes", "Brushes", _brushes, DockZone.Left),
         new("adjustments", "Adjustments", _adjustments, DockZone.Right, HomeWith: "colour"),
         new("layers", "Layers", _layers, DockZone.Right),
         new("pen", "Pen diagnostics", _diagnostics, DockZone.Right, HomeOwnGroup: false),
@@ -139,6 +150,8 @@ public partial class MainWindow : Window
     private static DockLayout DefaultLayout() => new()
     {
         RightWidth = 300,
+        LeftWidth = 270,
+        Left = [new DockGroup { Panels = ["brushes"], Selected = "brushes", Size = 1 }],
         Right =
         [
             new DockGroup { Panels = ["colour", "adjustments"], Selected = "colour", Size = 1.15 },
@@ -247,7 +260,7 @@ public partial class MainWindow : Window
         _canvas.Tool = tool;
         if (_slotOf.TryGetValue(tool, out var slot) && slot.Shown != def) ShowInSlot(slot, def);   // a family's button shows the tool in use
         if (_toolButtons.TryGetValue(tool, out var b) && b.IsChecked != true) b.IsChecked = true;
-        ToolName.Text = def.Name;
+        ToolName.Text = tool is CanvasTool.Brush or CanvasTool.Eraser ? def.Name + " · " + _canvas.Brush.Name : def.Name;
         BrushOptions.Visibility = def.Options == ToolOptions.Brush ? Visibility.Visible : Visibility.Collapsed;
         SelectOptions.Visibility = def.Options is ToolOptions.Selection or ToolOptions.Wand ? Visibility.Visible : Visibility.Collapsed;
         WandOptions.Visibility = def.Options == ToolOptions.Wand ? Visibility.Visible : Visibility.Collapsed;

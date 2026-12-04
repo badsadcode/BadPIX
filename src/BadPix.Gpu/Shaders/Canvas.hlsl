@@ -91,9 +91,53 @@ cbuffer DabConstants : register(b0)
     int2   DabOrigin;     // top-left document pixel of the dab's box
     int2   DabSize;       // box size in pixels
     int2   DabDocSize;    // document size: pixels outside are never touched
+    float  DabCos;        // the tip's own frame (BrushMath.DabCoverage)
+    float  DabSin;
+    float  DabRoundness;
+    float  DabLod;        // which tip mip level (BrushTip.LodFor)
+    uint   DabUseTip;     // 0 = the procedural round tip, 1 = TipTex
+    uint   DabTipSize;
+    uint   DabTipLevels;
+    uint   DabPad;
 };
 
 RWTexture2DArray<float> MaskOut : register(u0);
+Texture2D<float> TipTex : register(t0);   // tip image with mips (BrushTip); read by hand, like the CPU
+
+float TipAt(int level, int x, int y)
+{
+    int n = (int)(DabTipSize >> level);
+    return (x < 0 || y < 0 || x >= n || y >= n) ? 0 : TipTex.Load(int3(x, y, level));
+}
+
+float TipBilinear(int level, float u, float v)
+{
+    int n = (int)(DabTipSize >> level);
+    float fx = u * n - 0.5, fy = v * n - 0.5;
+    int x0 = (int)floor(fx), y0 = (int)floor(fy);
+    float tx = fx - x0, ty = fy - y0;
+    float top = TipAt(level, x0, y0) + (TipAt(level, x0 + 1, y0) - TipAt(level, x0, y0)) * tx;
+    float bottom = TipAt(level, x0, y0 + 1) + (TipAt(level, x0 + 1, y0 + 1) - TipAt(level, x0, y0 + 1)) * tx;
+    return top + (bottom - top) * ty;
+}
+
+float TipSample(float u, float v, float lod)
+{
+    if (u <= 0 || v <= 0 || u >= 1 || v >= 1) return 0;
+    int l0 = (int)lod, l1 = min(l0 + 1, (int)DabTipLevels - 1);
+    float a = TipBilinear(l0, u, v);
+    float t = lod - l0;
+    return (t <= 0 || l1 == l0) ? a : a + (TipBilinear(l1, u, v) - a) * t;
+}
+
+// Mirror of BrushMath.DabCoverage.
+float DabCoverage(float2 pt)
+{
+    float2 d = pt - DabCenter;
+    float lx = d.x * DabCos + d.y * DabSin, ly = (d.y * DabCos - d.x * DabSin) / DabRoundness;
+    if (DabUseTip == 0) return Coverage(sqrt(lx * lx + ly * ly), DabRadius, DabHardness);
+    return TipSample(lx / (2 * DabRadius) + 0.5, ly / (2 * DabRadius) + 0.5, DabLod);
+}
 
 [numthreads(8, 8, 1)]
 void CSDab(uint3 id : SV_DispatchThreadID)
@@ -101,8 +145,7 @@ void CSDab(uint3 id : SV_DispatchThreadID)
     if ((int)id.x >= DabSize.x || (int)id.y >= DabSize.y) return;
     int2 p = DabOrigin + (int2)id.xy;
     if (p.x < 0 || p.y < 0 || p.x >= DabDocSize.x || p.y >= DabDocSize.y) return;
-    float2 d = (float2)p + 0.5 - DabCenter;
-    float cov = Coverage(sqrt(dot(d, d)), DabRadius, DabHardness);
+    float cov = DabCoverage((float2)p + 0.5);
     if (cov <= 0) return;
     uint3 at = uint3((uint2)p % TILE, ((uint)p.y / TILE) * DabTilesX + (uint)p.x / TILE);
     float m = MaskOut[at];
@@ -130,11 +173,31 @@ cbuffer MergeConstants : register(b0)
     uint   MergeMode;
     uint   MergeLockAlpha;
     uint   MergeUseSel;    // 1 = the stroke is clipped by the selection
+    float  MergeGrainScale;
+    float  MergeGrainStrength;
+    uint   MergeGrainOn;
+    int    MergeTileX0;    // the tile's position in document pixels (for the grain)
+    int    MergeTileY0;
+    int3   MergePad;
 };
+
+// Paper grain, tiling 256² (mirror of BadPix.Core Grain.Sample / Grain.Factor): read by hand, wrapping.
+#define GRAIN 256
+float GrainAt(Texture2D<float> g, int x, int y) { return g.Load(int3(x & (GRAIN - 1), y & (GRAIN - 1), 0)); }
+float GrainFactorOf(Texture2D<float> g, float2 pos, float scale, float strength)
+{
+    float fx = pos.x / scale - 0.5, fy = pos.y / scale - 0.5;
+    int x0 = (int)floor(fx), y0 = (int)floor(fy);
+    float tx = fx - x0, ty = fy - y0;
+    float top = GrainAt(g, x0, y0) + (GrainAt(g, x0 + 1, y0) - GrainAt(g, x0, y0)) * tx;
+    float bottom = GrainAt(g, x0, y0 + 1) + (GrainAt(g, x0 + 1, y0 + 1) - GrainAt(g, x0, y0 + 1)) * tx;
+    return 1 - strength * (1 - (top + (bottom - top) * ty));
+}
 
 Texture2D<float4>      OldTile  : register(t0);
 Texture2DArray<float>  MaskIn   : register(t1);
 Texture2DArray<float>  SelIn    : register(t2);
+Texture2D<float>       MergeGrain : register(t3);
 
 float4 PSMerge(VSOut i) : SV_Target
 {
@@ -142,6 +205,7 @@ float4 PSMerge(VSOut i) : SV_Target
     float4 dst = OldTile.Load(int3(p, 0));
     float sa = MaskIn.Load(int4(p, MergeMaskSlice, 0)) * MergeColor.a;
     if (MergeUseSel != 0) sa *= SelIn.Load(int4(p, MergeMaskSlice, 0));
+    if (MergeGrainOn != 0) sa *= GrainFactorOf(MergeGrain, float2(MergeTileX0 + p.x + 0.5, MergeTileY0 + p.y + 0.5), MergeGrainScale, MergeGrainStrength);
     return Merge(dst, sa, MergeMode, MergeColor.rgb, MergeLockAlpha != 0);
 }
 
@@ -189,6 +253,10 @@ cbuffer CompositeConstants : register(b0)
     uint   CUseSel;         // 1 = the live stroke is clipped by the selection
     uint   CTilesY;
     float4 CStrokeColor;
+    float  CGrainScale;
+    float  CGrainStrength;
+    uint   CGrainOn;
+    uint   CPad2;
 };
 
 StructuredBuffer<uint> TileList : register(t0);
@@ -205,12 +273,18 @@ Texture2DArray<float4> Page6 : register(t10);
 Texture2DArray<float4> Page7 : register(t11);
 Texture2DArray<float>  CSel  : register(t12);
 StructuredBuffer<float4> Luts : register(t13);   // adjustment lookup tables, LUT_SIZE entries each, rgb per entry
+Texture2D<float> CGrain : register(t14);         // the live stroke's paper grain
 RWTexture2DArray<unorm float4> CompositeOut : register(u0);
 
 float StrokeAlpha(uint tile, int2 local)
 {
     float a = CMask.Load(int4(local, tile, 0)) * CStrokeOpacity;
     if (CUseSel != 0) a *= CSel.Load(int4(local, tile, 0));
+    if (CGrainOn != 0)
+    {
+        float2 pos = float2((tile % CTilesX) * TILE + local.x + 0.5, (tile / CTilesX) * TILE + local.y + 0.5);
+        a *= GrainFactorOf(CGrain, pos, CGrainScale, CGrainStrength);
+    }
     return a;
 }
 

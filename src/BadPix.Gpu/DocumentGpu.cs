@@ -90,6 +90,12 @@ public sealed class DocumentGpu : IDisposable
     private int _stagingSlices;
     private Format _stagingFormat;
 
+    // brush tips and paper grains on the GPU (made once per kind, R32_Float, tips with their mips)
+    private readonly Dictionary<string, (ID3D11Texture2D Tex, ID3D11ShaderResourceView Srv)> _brushTextures = [];
+    private ID3D11ShaderResourceView? _tipSrv, _grainSrv;
+    private BrushTip? _strokeTip;
+    private Grain? _strokeGrain;
+
     // the stroke in progress
     private readonly HashSet<TileKey> _strokeTiles = [];
     private BrushSettings? _strokeBrush;
@@ -444,6 +450,7 @@ public sealed class DocumentGpu : IDisposable
             TilesX = (uint)_doc.TilesX, DocW = _doc.Width, DocH = _doc.Height, OpCount = (uint)_opCount,
             StrokeMode = brush?.Mode == BrushMode.Erase ? 1u : 0u, StrokeOpacity = brush?.Opacity ?? 0,
             UseSel = _selShown != null ? 1u : 0u, TilesY = (uint)_doc.TilesY,
+            GrainOn = brush != null && _grainSrv != null ? 1u : 0u, GrainScale = brush?.GrainScale ?? 1, GrainStrength = brush?.GrainStrength ?? 0,
             StrokeR = (brush?.Color.R ?? 0) / 255f, StrokeG = (brush?.Color.G ?? 0) / 255f, StrokeB = (brush?.Color.B ?? 0) / 255f, StrokeA = 1,
         };
         Ctx.UpdateSubresource(in cb, _r.CompositeConstants);
@@ -456,11 +463,12 @@ public sealed class DocumentGpu : IDisposable
         for (int p = 0; p < MaxPages; p++) Ctx.CSSetShaderResource((uint)(4 + p), p < _pages.Count ? _pages[p].Srv : null!);
         Ctx.CSSetShaderResource(12, _selSrv);
         Ctx.CSSetShaderResource(13, _lutsSrv!);
+        Ctx.CSSetShaderResource(14, _grainSrv!);
         Ctx.CSSetUnorderedAccessView(0, _compositeUav);
         // One dispatch, at most 65535 tiles in Z (we have ≤ 2048).
         Ctx.Dispatch(Tile.Size / 8, Tile.Size / 8, (uint)tiles.Length);
         Ctx.CSSetUnorderedAccessView(0, null!);
-        for (uint i = 0; i < 14; i++) Ctx.CSSetShaderResource(i, null!);
+        for (uint i = 0; i < 15; i++) Ctx.CSSetShaderResource(i, null!);
         foreach (var t in tiles) Ctx.GenerateMips(CompositeSliceSrv((int)t));
     }
 
@@ -512,6 +520,10 @@ public sealed class DocumentGpu : IDisposable
         _strokeBrush = brush;
         _strokeLayer = layer;
         _strokeOnMask = mask;
+        _strokeTip = BrushTip.Get(brush.Tip);
+        _strokeGrain = brush.GrainStrength > 0 ? Grain.Get(brush.Grain) : null;
+        _tipSrv = _strokeTip != null ? TipTexture(_strokeTip) : null;
+        _grainSrv = _strokeGrain != null ? GrainTexture(_strokeGrain) : null;
         _strokeTiles.Clear();
         _stackDirty = true; // the op list marks where the live stroke goes
     }
@@ -524,6 +536,8 @@ public sealed class DocumentGpu : IDisposable
         Ctx.CSSetShader(_r.DabShader);
         Ctx.CSSetConstantBuffer(0, _r.DabConstants);
         Ctx.CSSetUnorderedAccessView(0, _maskUav);
+        Ctx.CSSetShaderResource(0, _tipSrv!);
+        var tip = _strokeTip;
         foreach (var d in dabs)
         {
             int x0 = Math.Max(0, (int)MathF.Floor(d.X - d.Radius - 1)), x1 = Math.Min(_doc.Width - 1, (int)MathF.Ceiling(d.X + d.Radius + 1));
@@ -534,6 +548,8 @@ public sealed class DocumentGpu : IDisposable
                 CenterX = d.X, CenterY = d.Y, Radius = d.Radius, Hardness = d.Hardness, Flow = d.Flow,
                 TilesX = (uint)_doc.TilesX, OriginX = x0, OriginY = y0, SizeX = x1 - x0 + 1, SizeY = y1 - y0 + 1,
                 DocW = _doc.Width, DocH = _doc.Height,
+                Cos = MathF.Cos(d.Angle), Sin = MathF.Sin(d.Angle), Roundness = d.Roundness, Lod = tip?.LodFor(d.Radius) ?? 0,
+                UseTip = tip != null ? 1u : 0u, TipSize = (uint)(tip?.Size ?? 1), TipLevels = (uint)(tip?.Levels.Count ?? 1),
             };
             Ctx.UpdateSubresource(in cb, _r.DabConstants);
             Ctx.Dispatch((uint)(cb.SizeX + 7) / 8, (uint)(cb.SizeY + 7) / 8, 1);
@@ -547,7 +563,41 @@ public sealed class DocumentGpu : IDisposable
             dx0 = Math.Min(dx0, x0); dy0 = Math.Min(dy0, y0); dx1 = Math.Max(dx1, x1); dy1 = Math.Max(dy1, y1);
         }
         Ctx.CSSetUnorderedAccessView(0, null!);
+        Ctx.CSSetShaderResource(0, null!);
         return dx0 == int.MaxValue ? null : (dx0, dy0, dx1, dy1);
+    }
+
+    /// <summary>A brush tip as a texture with its mip levels (made once per tip).</summary>
+    private unsafe ID3D11ShaderResourceView TipTexture(BrushTip tip)
+    {
+        string key = "tip:" + tip.Id;
+        if (_brushTextures.TryGetValue(key, out var t)) return t.Srv;
+        var tex = Device.CreateTexture2D(new Texture2DDescription
+        {
+            Width = (uint)tip.Size, Height = (uint)tip.Size, MipLevels = (uint)tip.Levels.Count, ArraySize = 1, Format = Format.R32_Float,
+            SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+        });
+        for (int l = 0; l < tip.Levels.Count; l++)
+            fixed (float* p = tip.Levels[l]) Ctx.UpdateSubresource(tex, (uint)l, null, (nint)p, (uint)((tip.Size >> l) * 4), 0);
+        var srv = Device.CreateShaderResourceView(tex);
+        _brushTextures[key] = (tex, srv);
+        return srv;
+    }
+
+    /// <summary>A paper grain as a texture (made once per grain).</summary>
+    private unsafe ID3D11ShaderResourceView GrainTexture(Grain grain)
+    {
+        string key = "grain:" + grain.Id;
+        if (_brushTextures.TryGetValue(key, out var t)) return t.Srv;
+        var tex = Device.CreateTexture2D(new Texture2DDescription
+        {
+            Width = Grain.Size, Height = Grain.Size, MipLevels = 1, ArraySize = 1, Format = Format.R32_Float,
+            SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+        });
+        fixed (float* p = grain.Values) Ctx.UpdateSubresource(tex, 0, null, (nint)p, Grain.Size * 4, 0);
+        var srv = Device.CreateShaderResourceView(tex);
+        _brushTextures[key] = (tex, srv);
+        return srv;
     }
 
     /// <summary>Throws the stroke away (Esc while painting).</summary>
@@ -589,6 +639,7 @@ public sealed class DocumentGpu : IDisposable
             R = brush.Color.R / 255f, G = brush.Color.G / 255f, B = brush.Color.B / 255f, Opacity = brush.Opacity,
             Mode = brush.Mode == BrushMode.Erase ? 1u : 0u, LockAlpha = !mask && layer.LockAlpha ? 1u : 0u,
             UseSel = _selShown != null ? 1u : 0u,
+            GrainOn = _grainSrv != null ? 1u : 0u, GrainScale = brush.GrainScale, GrainStrength = brush.GrainStrength,
         };
         Ctx.VSSetShader(_r.FullScreen);
         Ctx.PSSetShader(_r.MergeShader);
@@ -607,15 +658,19 @@ public sealed class DocumentGpu : IDisposable
             if (fresh) Ctx.ClearRenderTargetView(rtv, mask ? new Color4(1, 1, 1, 1) : new Color4(0, 0, 0, 0)); // the default: white mask, transparent pixels
             Ctx.CopySubresourceRegion(_scratch, 0, 0, 0, 0, Page(slot).Tex, (uint)(slot % PageSlots));
             cb.MaskSlice = (uint)ti;
+            cb.TileX0 = keys[i].X * Tile.Size;
+            cb.TileY0 = keys[i].Y * Tile.Size;
             Ctx.UpdateSubresource(in cb, _r.MergeConstants);
             Ctx.OMSetRenderTargets(rtv);
             Ctx.PSSetShaderResource(0, _scratchSrv);
             Ctx.PSSetShaderResource(1, _maskSrv);
             Ctx.PSSetShaderResource(2, _selSrv);
+            Ctx.PSSetShaderResource(3, _grainSrv!);
             Ctx.Draw(3, 0);
             Ctx.PSSetShaderResource(0, null!);
             Ctx.PSSetShaderResource(1, null!);
             Ctx.PSSetShaderResource(2, null!);
+            Ctx.PSSetShaderResource(3, null!);
             Ctx.OMSetRenderTargets((ID3D11RenderTargetView)null!);
             _dirtyTiles.Add(ti);
         }
@@ -769,6 +824,7 @@ public sealed class DocumentGpu : IDisposable
         _staging?.Dispose();
         _indirectSrv?.Dispose(); _indirect?.Dispose(); _opsSrv?.Dispose(); _ops?.Dispose(); _tileListSrv?.Dispose(); _tileList?.Dispose(); _lutsSrv?.Dispose(); _luts?.Dispose();
         _dispLutSrv?.Dispose(); _dispLut?.Dispose();
+        foreach (var (tex, srv) in _brushTextures.Values) { srv.Dispose(); tex.Dispose(); }
         _maskUav.Dispose(); _maskSrv.Dispose(); _mask.Dispose();
         _compositeUav.Dispose(); _compositeSrv.Dispose(); _composite.Dispose();
         _scratchSrv.Dispose(); _scratch.Dispose();
