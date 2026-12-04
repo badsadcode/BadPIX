@@ -98,6 +98,12 @@ internal static partial class Native
     public static partial nint GetCapture();
 
     [LibraryImport("user32.dll")]
+    public static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    public static partial nint GetFocus();
+
+    [LibraryImport("user32.dll")]
     public static partial nint GetMessageExtraInfo();
 
     /// <summary>

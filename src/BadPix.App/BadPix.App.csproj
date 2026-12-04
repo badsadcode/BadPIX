@@ -11,9 +11,11 @@
     <SelfContained>false</SelfContained>
   </PropertyGroup>
   <ItemGroup>
-    <!-- WPF uses WM_POINTER for its own windows instead of the old WISP stylus stack, so it never competes with the
-         canvas for pen input (docs/ARCHITECTURE.md §3). -->
-    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.EnablePointerSupport" Value="true" />
+    <!-- WPF does no pen/touch handling at all: over the panels a pen simply acts as a mouse (Windows promotes it), and
+         the canvas reads raw WM_POINTER pen data itself. Measured 2026-12-04 (docs/ARCHITECTURE.md §3): with WPF's
+         pointer stack (EnablePointerSupport) WPF kept believing the pen was in range after it left over the canvas,
+         and silently dropped every real mouse click afterwards. -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.DisableStylusAndTouchSupport" Value="true" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\BadPix.Core\BadPix.Core.csproj" />

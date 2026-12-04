@@ -43,6 +43,7 @@ public sealed class CanvasHost : HwndHost
     private bool _winTabProximity;
     private long _oldestUnpresentedSample, _currentSampleTicks;
     private readonly Queue<(long At, double Ms)> _latencies = new();
+    private int _traceUpdates;
 
     public CanvasHost(CanvasRenderer renderer) => _renderer = renderer;
 
@@ -192,6 +193,8 @@ public sealed class CanvasHost : HwndHost
 
     protected override nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
+        if (InputTrace.Enabled && (InputTrace.Interesting(msg) || msg == Native.WM_POINTERUPDATE && _traceUpdates++ % 20 == 0))
+            InputTrace.Write("canvas", $"{InputTrace.Name(msg)} {(msg is >= 0x0245 and <= 0x024C ? InputTrace.Pointer(wParam) : $"lp={lParam:X}")} penContact={_penInContact} mouseCap={_mouseCaptured}");
         try { return HandleMessage(msg, wParam, lParam, ref handled); }
         finally { _currentSampleTicks = 0; }
     }

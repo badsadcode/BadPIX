@@ -69,6 +69,20 @@ public partial class MainWindow : Window
         Closed += (_, _) => { _canvas.Dispose(); _renderer.Dispose(); _gpu.Dispose(); };
         Loaded += (_, _) =>
         {
+            if (InputTrace.Enabled)
+            {
+                // Same trace for the main window's own messages (menus, panels live here).
+                var src = (System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this);
+                src.AddHook((nint h, int msg, nint wp, nint lp, ref bool handled) =>
+                {
+                    if (InputTrace.Interesting(msg))
+                        InputTrace.Write("window", $"{InputTrace.Name(msg)} {(msg is >= 0x0245 and <= 0x024C ? InputTrace.Pointer(wp) : $"lp={lp:X}")}");
+                    return 0;
+                });
+                PreviewMouseDown += (_, e) => InputTrace.Write("wpf", $"PreviewMouseDown {e.ChangedButton} on {e.OriginalSource.GetType().Name} stylus={e.StylusDevice != null} wpfCapture={Mouse.Captured?.GetType().Name ?? "none"}");
+                PreviewStylusDown += (_, e) => InputTrace.Write("wpf", $"PreviewStylusDown on {e.OriginalSource.GetType().Name}");
+                StatusMessage.Text = "Input trace on: " + InputTrace.LogPath;
+            }
             if (openPath != null) OpenFile(openPath);
             OnDocumentEdited();
         };

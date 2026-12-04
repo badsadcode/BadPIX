@@ -466,4 +466,11 @@ Differences from the plan, on purpose and temporary:
 * **WinTab is implemented but untested**: the development tablet (Waltop-made, VID 172F) uses Windows' built-in HID
   pen driver, which has no WinTab. Windows Ink is the tested path.
 * **Touch is ignored** on the canvas (so a resting palm can't paint); touch gestures come later.
+* **The §3 [verify] about WPF's stylus stack is answered: WPF gets no pen handling at all**
+  (`DisableStylusAndTouchSupport`). With WPF's pointer stack (`EnablePointerSupport`), the first choice, WPF kept
+  believing the pen was in range after it left over the canvas child window and silently dropped every real mouse
+  click afterwards (seen in an input trace from Tom's tablet). Now the pen acts as a mouse over the panels, the canvas
+  reads raw `WM_POINTER` itself. Cost: no touch gestures in WPF panels for now.
+* **Input trace for diagnosing input bugs:** run with `BADPIX_TRACE_INPUT=1` and every pointer/mouse message, the
+  mouse capture and the foreground window go to `%TEMP%adpix-input.log`.
 * Pen tested by automation with a mouse only so far; real pen measurements go into `PERFORMANCE.md`.
