@@ -172,6 +172,26 @@
   details.nerd summary { cursor: pointer; font-weight: 700; color: var(--text); }
   details.nerd ul { margin: 10px 0 0; padding-left: 20px; }
 
+
+  /* devlog */
+  .log { margin-top: 44px; display: grid; gap: 28px; }
+  .entry { display: grid; grid-template-columns: 170px 1fr; gap: 28px; align-items: start; }
+  @media (max-width: 820px) { .entry { grid-template-columns: 1fr; gap: 10px; } }
+  .entry .when { position: sticky; top: 84px; }
+  .entry .num { font: 900 italic 44px var(--display); color: var(--red); line-height: 1; }
+  .entry .date { color: var(--faint); font-size: 14px; font-weight: 600; margin-top: 4px; }
+  .entry .body { background: var(--ink-1); border: 1px solid var(--line); border-radius: var(--r); padding: 26px 28px; }
+  .entry h3 { font-size: 27px; font-style: italic; font-weight: 900; margin-bottom: 10px; }
+  .entry p { color: #d6d3df; margin: 0 0 12px; max-width: none; }
+  .entry .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 16px 0 6px; }
+  .entry figure { margin: 0; }
+  .entry figure img { border-radius: 12px; border: 1px solid var(--line); width: 100%; background: #fff; }
+  .entry figure.app img { background: var(--ink-2); }
+  .entry figcaption { color: var(--faint); font-size: 14px; margin-top: 6px; }
+  .blooper { margin-top: 14px; background: rgba(255,180,60,.08); border: 1px dashed rgba(255,180,60,.45); border-radius: 14px; padding: 14px 18px; color: #e9dcc5; font-size: 16px; }
+  .blooper b { color: var(--sun); }
+  .quote { border-left: 4px solid var(--red); padding: 6px 0 6px 16px; margin: 14px 0; font: italic 600 19px var(--body); color: var(--text); }
+
   .reveal { opacity: 0; transform: translateY(20px); transition: opacity .7s ease, transform .7s ease; }
   .reveal.in { opacity: 1; transform: none; }
   @media (prefers-reduced-motion: reduce) {
@@ -192,6 +212,7 @@
       <a href="#what">What it does</a>
       <a href="#phone">Phone</a>
       <a href="#progress">Progress</a>
+      <a href="#devlog">Devlog</a>
     </div>
     <a class="btn ghost" href="https://github.com/badsadcode/BadPIX">★ GitHub</a>
   </div>
@@ -323,6 +344,65 @@
       <div class="stop reveal"><div class="dot">5</div><h3>Everything else</h3><p>Photo magic, fancy brushes, text, game art, the phone app.</p><span class="st">Growing</span></div>
     </div>
     <p class="honest reveal">Want to watch it happen? <a href="https://github.com/badsadcode/BadPIX">Star the project on GitHub</a>. Every real step lands there, screenshots included.</p>
+  </div>
+</section>
+
+<section id="devlog">
+  <div class="wrap">
+    <div class="eyebrow reveal">Devlog</div>
+    <h2 class="reveal">The story so far.</h2>
+    <p class="intro reveal">What actually happened, with real pictures made in BadPIX. Newest at the bottom, because that's the order things go wrong in.</p>
+
+    <div class="log">
+      <div class="entry reveal">
+        <div class="when"><div class="num">#1</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>A plan, a logo, and this website</h3>
+          <p>Tom arrived with a logo, a concept picture and a thirty-page wish list. Sage read all of it (after being asked whether he had, which he hadn't), then went off to study BadCUT, our video editor, to see what could be borrowed.</p>
+          <p>The result: a plan for how BadPIX gets built, a promise to never fake a feature, and the page you're reading now. The website made it onto the internet before the app existed, which is the most Bad Ideas Works thing possible.</p>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#2</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>The first brush stroke</h3>
+          <p>Same night, BadPIX opened a window and let you paint in it. A real canvas, drawn by the graphics card: press harder and the line gets thicker, zoom in until you can see single pixels, rotate the page like real paper, undo your mistakes. Opening and exporting pictures worked too.</p>
+          <p>Tom found his old tablet in a drawer (the pen first, the tablet a while later), plugged it in, and drew the very first BadPIX picture:</p>
+          <div class="shots">
+            <figure><img src="img/devlog/first-drawing.webp" alt="A cartoon face with big eyes, messy hair and a huge toothy grin, drawn in black lines" loading="lazy"><figcaption>The first picture ever made in BadPIX. He looks like he just found a bug.</figcaption></figure>
+            <figure class="app"><img src="img/devlog/app-first-drawing.webp" alt="The BadPIX window with the cartoon face on the canvas, brush settings on top and a colour picker on the right" loading="lazy"><figcaption>The real app, no mockup. The panel on the right shows what the pen reports.</figcaption></figure>
+          </div>
+          <div class="quote">"Don't cancel your Adobe subscription just yet. We're working on it." — Tom</div>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#3</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>The studio signs its name</h3>
+          <p>Next test: does the pen feel right? Tom signed for the whole studio. Look at the swoosh in the middle: thin where he pressed lightly, thick where he leaned in, smooth even at full speed. From the pen touching the tablet to the picture being sent to the screen takes about 12 thousandths of a second.</p>
+          <div class="shots">
+            <figure><img src="img/devlog/studio-signature.webp" alt="Handwritten names Tom, Noor and Sage, a purple heart, a big signature swoosh and the words Bad Ideas Works" loading="lazy"><figcaption>Tom, Noor, Sage, one purple heart (Noor's, obviously) and the studio name.</figcaption></figure>
+          </div>
+          <p>Also this round: the plain white Windows title bar is gone. BadPIX now has its own dark one, like BadCUT. Tom found the white one "very distracting". He was right.</p>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#4</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>The case of the vanishing mouse clicks</h3>
+          <p>A mystery: after using the pen, the mouse stopped working on BadPIX's menus. Only the pen could open them. Sage blamed the canvas, fixed something that really was a bug, and… nothing changed. Tom suggested it might be the colour picker instead. He was right again (this is becoming a pattern).</p>
+          <p>So Sage stopped guessing and built a little recorder that writes down every click and pen touch. One test from Tom and the culprit was obvious: the part of Windows that draws the menus thought the pen was still nearby long after it had gone, and politely threw away every real mouse click as a "duplicate". Now the menus simply treat the pen like a mouse, and the canvas still gets all the pressure and tilt.</p>
+          <div class="shots">
+            <figure><img src="img/devlog/pen-test.webp" alt="Loose scribbles in purple, black and brown, and a carefully painted green pine tree" loading="lazy"><figcaption>Bug hunting, in pictures. The tree is what happens when the tester gets bored.</figcaption></figure>
+            <figure><img src="img/devlog/drifters-red.webp" alt="BadSad written in black, a grumpy face, wavy purple lines with green dots, Drifter's Red in red letters and a thumbs up with a smiley" loading="lazy"><figcaption>The bug report that closed the case: "Now it works. :D"</figcaption></figure>
+          </div>
+          <div class="blooper"><b>Blooper:</b> to test pen input without bothering Tom, Sage built a robot that fakes pen strokes. The robot missed BadPIX completely, landed on Tom's other monitor, and started copying a few gigabytes of somebody else's files into the BadPIX folder. Nothing was lost, the copy was deleted, and the robot has been retired. Tom's verdict: "Don't worry about that." 🙂</div>
+        </div>
+      </div>
+    </div>
   </div>
 </section>
 

@@ -1,0 +1,35 @@
+# BadPIX devlog
+
+The pretty version, with pictures, lives on the website: https://badsadcode.github.io/BadPIX/#devlog
+This is the short version for the repo.
+
+## #1 · 2026-12-04 · "A plan, a logo, and this website"
+
+**Did:** product brief, architecture proposal after studying BadCUT (C#/.NET 10, WPF shell, Direct3D 11 canvas, sparse
+tiles, LittleCMS later), friendly README, GitHub Pages site.
+**Blooper:** Sage answered the first message from the pictures alone and asked questions the brief already answered.
+
+## #2 · 2026-12-04 · "The first brush stroke"
+
+**Built:** native D3D11 canvas inside WPF, Windows Ink pen input with full sample history, experimental WinTab,
+pen diagnostics, sparse 256 px tiles with tile-reference undo, GPU brush tested pixel-for-pixel against a CPU reference,
+zoom/pan/rotate/mirror, colour picker, open via WIC, export PNG/JPEG/TIFF/BMP. 25 tests, Windows CI.
+**First art:** Tom's cartoon face, drawn with a found-in-a-drawer Waltop tablet (pressure and tilt work).
+**Bloopers:** two tests had wrong hand-calculated expectations (the code was right); Shift+wheel arrives as a
+horizontal wheel on Windows.
+
+## #3 · 2026-12-04 · "The studio signs its name"
+
+**Did:** own dark title bar like BadCUT (with its measured maximise fix). Pen → screen timing now counts only frames
+that changed the picture: ~12–16 ms average with Tom's pen.
+**Blooper:** the first latency number (60 ms) was a measuring bug, not a slow canvas.
+
+## #4 · 2026-12-04 · "The case of the vanishing mouse clicks"
+
+**Fixed:** after using the pen on the colour picker, WPF's pointer stack kept thinking the pen was in range (it had
+left over the canvas child window) and dropped every real mouse click. WPF now gets no pen handling at all; the pen
+acts as a mouse over panels and the canvas reads raw `WM_POINTER`. Found with a new opt-in input trace
+(`BADPIX_TRACE_INPUT=1`). Also fixed a real but innocent mouse-capture bug on the canvas along the way.
+**Blooper:** a synthetic-pen test tool used different screen coordinates than assumed, landed on Tom's other monitor
+and started an Explorer copy of a folder into `docs/`. The partial copy was deleted, the original was untouched,
+and test tools no longer run on the live desktop.
