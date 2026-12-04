@@ -224,6 +224,9 @@ public sealed class CanvasHost : HwndHost
                 break;
             case Native.WM_POINTERDOWN or Native.WM_POINTERUPDATE or Native.WM_POINTERUP or Native.WM_POINTERCAPTURECHANGED:
                 handled = OnPointer(msg, wParam);
+                // Handled pointer messages never become mouse messages, so Windows doesn't send WM_SETCURSOR for the
+                // pen: without this the cursor kept whatever it last was outside the canvas (e.g. a splitter's ↔).
+                if (handled && msg != Native.WM_POINTERCAPTURECHANGED) Native.SetCursor(CursorProvider?.Invoke() ?? Native.LoadCursor(0, Native.IDC_ARROW));
                 if (handled) return 0;
                 break;
             case Native.WM_POINTERLEAVE:

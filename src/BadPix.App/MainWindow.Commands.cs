@@ -66,13 +66,15 @@ public partial class MainWindow
         // ---- Layer
         c.Add("layer.new", "New layer", "Layer", "Ctrl+Shift+N", () => Run(LayerOps.Add(D)), icon: "");
         c.Add("layer.newGroup", "New group", "Layer", null, () => Run(LayerOps.AddGroup(D)));
+        foreach (var a in Adjustment.Defaults)
+            c.Add(AdjustmentCommand(a), a.Title, "Adjustment layer", null, () => AddAdjustmentLayer(a), description: AdjustmentsPanel.Describe(a));
         c.Add("layer.duplicate", "Duplicate layer", "Layer", "Ctrl+J", () => Run(LayerOps.Duplicate(D)));
         c.Add("layer.delete", "Delete layer", "Layer", null, () => Run(LayerOps.Delete(D), "An image always keeps at least one layer."));
         c.Add("layer.group", "Group layer", "Layer", "Ctrl+G", () => Run(LayerOps.GroupActive(D), $"Groups can be nested up to {Document.MaxDepth} deep."));
         c.Add("layer.ungroup", "Ungroup", "Layer", "Ctrl+Shift+G", () => Run(LayerOps.Ungroup(D)), () => D.ActiveLayer.IsGroup);
         c.Add("layer.addMask", "Add mask", "Layer", null, LayerAddMask, () => D.ActiveLayer.Mask == null);
         c.Add("layer.toggleMask", "Mask on / off", "Layer", null, () => Run(LayerOps.ToggleMaskEnabled(D)), () => D.ActiveLayer.Mask != null);
-        c.Add("layer.applyMask", "Apply mask", "Layer", null, () => Run(LayerOps.ApplyMask(D)), () => D.ActiveLayer.Mask != null && !D.ActiveLayer.IsGroup);
+        c.Add("layer.applyMask", "Apply mask", "Layer", null, () => Run(LayerOps.ApplyMask(D)), () => D.ActiveLayer.Mask != null && D.ActiveLayer.HasPixels);
         c.Add("layer.deleteMask", "Delete mask", "Layer", null, () => Run(LayerOps.DeleteMask(D)), () => D.ActiveLayer.Mask != null);
         c.Add("layer.mergeDown", "Merge down", "Layer", "Ctrl+E", LayerMergeDown);
         c.Add("layer.flatten", "Flatten image", "Layer", null, () => Run(LayerOps.Flatten(D, _canvas.ReadComposite())));
@@ -157,7 +159,8 @@ public partial class MainWindow
         new("_Edit", "edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.copyMerged", "edit.paste", "-", "edit.delete", "edit.fill", "-", "edit.transform"),
         new("_Image", "image.cropToSelection", "image.canvasSize", "image.imageSize", "-", "image.rotateRight", "image.rotateLeft", "image.rotate180", "image.flipH", "image.flipV"),
         new("_Select", "select.all", "select.none", "select.invert", "-", "select.feather", "select.grow", "select.shrink", "-", "select.toMask"),
-        new("_Layer", "layer.new", "layer.duplicate", "layer.delete", "-", "layer.newGroup", "layer.group", "layer.ungroup", "-",
+        new("_Layer", "layer.new", new MenuSpec("New adjustment layer", [.. Adjustment.Defaults.Select(a => (object)AdjustmentCommand(a))]),
+            "layer.duplicate", "layer.delete", "-", "layer.newGroup", "layer.group", "layer.ungroup", "-",
             "layer.addMask", "layer.toggleMask", "layer.applyMask", "layer.deleteMask", "-", "layer.mergeDown", "layer.flatten", "-",
             "layer.moveUp", "layer.moveDown", "layer.selectAbove", "layer.selectBelow"),
         new("_View", "view.fit", "view.actual", "view.zoomIn", "view.zoomOut", "-", "view.rotateLeft", "view.rotateRight", "view.resetRotation", "view.mirror"),
@@ -165,6 +168,10 @@ public partial class MainWindow
         new("_Pen", "pen.ink", "pen.wintab"),
         new("_Help", "help.shortcuts", "help.customise", "help.reload", "-", "help.about"),
     ];
+
+    /// <summary>"adjust.levels", "adjust.hueSaturation"…: the same names project files use.</summary>
+    private static string AdjustmentCommand(Adjustment a) =>
+        "adjust." + System.Text.Json.JsonSerializer.SerializeToNode(a, typeof(Adjustment))!["type"]!.GetValue<string>();
 
     private static readonly string[] CommandBarItems =
     [

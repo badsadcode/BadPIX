@@ -35,7 +35,7 @@ public static class CanvasOps
         var jobs = new List<(Layer L, TileSet S, bool M)>();
         foreach (var l in doc.AllLayers())
         {
-            if (!l.IsGroup) jobs.Add((l, l.Tiles, false));
+            if (l.HasPixels) jobs.Add((l, l.Tiles, false));
             if (l.Mask != null) jobs.Add((l, l.Mask.Tiles, true));
         }
         foreach (var (l, s, m) in jobs) Do(l, s, m);
@@ -131,7 +131,7 @@ public static class CanvasOps
 public static class TransformOps
 {
     /// <summary>The raster layers a transform of <paramref name="node"/> moves (a group moves everything inside).</summary>
-    public static List<Layer> Targets(Layer node) => node.SelfAndDescendants().Where(l => !l.IsGroup).ToList();
+    public static List<Layer> Targets(Layer node) => node.SelfAndDescendants().Where(l => l.HasPixels).ToList();
 
     /// <summary>Area the transform handles go around: the layers' visible content (or null if they're empty).</summary>
     public static (int X0, int Y0, int X1, int Y1)? ContentBounds(Document doc, IEnumerable<Layer> layers)
@@ -196,7 +196,7 @@ public static class TransformOps
     /// </summary>
     public static Floating? Lift(Document doc, Layer source)
     {
-        if (doc.Selection is not { } sel || source.IsGroup) return null;
+        if (doc.Selection is not { } sel || !source.HasPixels) return null;
         var before = doc.CaptureStack();
         var floating = new Layer(source.Name + " (moving)") { Blend = source.Blend, Opacity = source.Opacity };
         var lift = new List<TileChange>();

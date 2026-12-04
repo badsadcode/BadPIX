@@ -37,6 +37,24 @@ public static class LayerOps
     /// <summary>A new empty layer above the active one (or on top inside the active group); it becomes active.</summary>
     public static HistoryStep Add(Document doc, string? name = null) => Insert(doc, new Layer(name ?? NextLayerName(doc)), "New layer");
 
+    /// <summary>
+    /// A new adjustment layer above the active one (named after the adjustment), with an all-white mask ready to paint
+    /// on, so the brush immediately decides where it applies.
+    /// </summary>
+    public static HistoryStep AddAdjustment(Document doc, Adjustment adjustment)
+    {
+        var layer = new Layer(NextName(doc, adjustment.Title)) { Adjustment = adjustment, Mask = new LayerMask() };
+        var step = Insert(doc, layer, "New " + adjustment.Title.ToLowerInvariant() + " layer");
+        doc.EditMask = true;
+        return new HistoryStep(step.Label, stackBefore: step.StackBefore, stackAfter: doc.CaptureStack());
+    }
+
+    /// <summary>Changes an adjustment layer's settings; quick successive edits (slider drags) become one undo step.</summary>
+    public static HistoryStep? SetAdjustment(Document doc, Layer layer, Adjustment adjustment) =>
+        layer.IsAdjustment
+            ? SetProperties(doc, layer, "Change " + adjustment.Title.ToLowerInvariant(), l => l.Adjustment = adjustment, "adjust:" + layer.Id)
+            : null;
+
     /// <summary>A new empty group, like <see cref="Add"/>.</summary>
     public static HistoryStep AddGroup(Document doc) => Insert(doc, new Layer(NextName(doc, "Group"), isGroup: true), "New group");
 
@@ -152,6 +170,7 @@ public static class LayerOps
         if (i <= 0) { why = "There's no layer below to merge into."; return false; }
         var lower = list[i - 1];
         if (lower.IsGroup) { why = "The layer below is a group: move the layer into it, or merge into a layer."; return false; }
+        if (lower.IsAdjustment) { why = "The layer below is an adjustment layer: it has no pixels to merge into."; return false; }
         if (!upper.Visible || !lower.Visible) { why = "Merge down needs both layers visible."; return false; }
         if (lower.HasActiveMask) { why = $"\"{lower.Name}\" has a mask: apply or delete it first."; return false; }
         return true;
@@ -239,7 +258,7 @@ public static class LayerOps
     public static HistoryStep? ApplyMask(Document doc)
     {
         var a = doc.ActiveLayer;
-        if (a.Mask == null || a.IsGroup) return null;
+        if (a.Mask == null || !a.HasPixels) return null;
         var before = doc.CaptureStack();
         var changes = new List<TileChange>();
         if (a.MaskEnabled)

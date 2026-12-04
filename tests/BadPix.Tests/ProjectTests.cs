@@ -102,7 +102,7 @@ public class ProjectTests
     {
         var ms = new MemoryStream();
         ProjectFile.Write(ProjectSnapshot.Of(Sample()), ms);
-        var patched = RewriteDocumentJson(ms.ToArray(), j => j.Replace("\"version\": 2", "\"version\": 99"));
+        var patched = RewriteDocumentJson(ms.ToArray(), j => j.Replace($"\"version\": {ProjectFile.FormatVersion}", "\"version\": 99"));
         var ex = Assert.Throws<InvalidDataException>(() => ProjectFile.Read(new MemoryStream(patched)));
         Assert.Contains("newer BadPIX", ex.Message);
     }

@@ -11,7 +11,9 @@ using Rgba = (float R, float G, float B, float A);
 /// * group: its children composited onto a transparent backdrop (isolated), then that result blended over the backdrop
 ///   with the group's blend mode, opacity and mask;
 /// * pass-through group: its children composited straight onto the backdrop, then faded back towards the original
-///   backdrop by (1 − opacity × mask).
+///   backdrop by (1 − opacity × mask);
+/// * adjustment layer: the backdrop so far, recoloured (<see cref="AdjustmentMath.Composite"/>), with its blend mode
+///   and opacity × mask. Inside an isolated group it only reaches what's in the group.
 /// </summary>
 public static class ReferenceCompositor
 {
@@ -27,7 +29,11 @@ public static class ReferenceCompositor
         {
             if (!l.Visible) continue;
             float m = l.HasActiveMask ? l.Mask!.ValueAt(x, y) / 255f : 1f;
-            if (l.IsGroup)
+            if (l.Adjustment is { } adj)
+            {
+                acc = AdjustmentMath.Composite(acc, adj, l.Blend, l.Opacity * m);
+            }
+            else if (l.IsGroup)
             {
                 if (l.Blend == BlendMode.PassThrough) acc = BlendMath.LerpPremul(acc, List(l.Children, acc, x, y), l.Opacity * m);
                 else acc = BlendMath.Over(acc, List(l.Children, (0, 0, 0, 0), x, y), l.Blend, l.Opacity * m);
@@ -61,6 +67,7 @@ public static class ReferenceCompositor
     /// </summary>
     public static Dictionary<TileKey, TileData?> MergeTiles(Layer lower, Layer upper)
     {
+        if (upper.Adjustment is { } adj) return AdjustTiles(lower, adj, upper.Blend, upper.Opacity, upper.HasActiveMask ? upper.Mask : null);
         var result = new Dictionary<TileKey, TileData?>();
         foreach (var (key, up) in upper.Tiles.Tiles)
         {
@@ -76,6 +83,29 @@ public static class ReferenceCompositor
                 var o = BlendMath.Over((px[i + 2] / 255f, px[i + 1] / 255f, px[i] / 255f, px[i + 3] / 255f),
                     (u[i + 2] / 255f, u[i + 1] / 255f, u[i] / 255f, u[i + 3] / 255f), upper.Blend, upper.Opacity * m);
                 px[i] = BrushMath.ToByte(o.B); px[i + 1] = BrushMath.ToByte(o.G); px[i + 2] = BrushMath.ToByte(o.R); px[i + 3] = BrushMath.ToByte(o.A);
+            }
+            result[key] = TileData.Wrap(px);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// An adjustment burnt into a layer's pixels (merging an adjustment layer down): what it would show, so only where
+    /// the layer has pixels, faded by opacity × mask.
+    /// </summary>
+    public static Dictionary<TileKey, TileData?> AdjustTiles(Layer layer, Adjustment adj, BlendMode blend, float opacity, LayerMask? mask)
+    {
+        var result = new Dictionary<TileKey, TileData?>();
+        foreach (var (key, tile) in layer.Tiles.Tiles)
+        {
+            var m = mask?.Tiles.Get(key);
+            var px = tile.Pixels.ToArray();
+            for (int i = 0; i < px.Length; i += 4)
+            {
+                if (px[i + 3] == 0) continue;
+                float t = opacity * (m != null ? m.Pixels[i + 2] / 255f : 1f);
+                var o = AdjustmentMath.Composite((px[i + 2] / 255f, px[i + 1] / 255f, px[i] / 255f, px[i + 3] / 255f), adj, blend, t);
+                px[i] = BrushMath.ToByte(o.B); px[i + 1] = BrushMath.ToByte(o.G); px[i + 2] = BrushMath.ToByte(o.R);
             }
             result[key] = TileData.Wrap(px);
         }

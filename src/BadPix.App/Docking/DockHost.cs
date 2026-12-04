@@ -8,7 +8,11 @@ using System.Windows.Media;
 namespace BadPix.App.Docking;
 
 /// <summary>A panel the dock host can place: an id, a title and its content.</summary>
-public sealed record PanelDef(string Id, string Title, FrameworkElement Content, DockZone HomeZone, bool HomeOwnGroup = true);
+/// <summary>
+/// A dockable panel. Where it goes when it first appears (or is shown again): its home zone, in a group of its own or
+/// as a tab in the zone's last group, or, with <see cref="HomeWith"/>, as a tab next to that panel when it's docked.
+/// </summary>
+public sealed record PanelDef(string Id, string Title, FrameworkElement Content, DockZone HomeZone, bool HomeOwnGroup = true, string? HomeWith = null);
 
 /// <summary>
 /// The docking area around the canvas: zones on the left, right and bottom, each a stack of tab groups with splitters.
@@ -37,7 +41,10 @@ public sealed class DockHost : Grid
         _forwardKey = forwardKey;
         foreach (var p in panels) _panels[p.Id] = p;
         Layout = saved ?? new DockLayout();
+        var placed = Layout.AllPanels().ToHashSet();
         Layout.Normalize(_panels.Keys.ToList(), Home);
+        // Panels new to a saved layout (added in a newer BadPIX) join their neighbour, without taking its place on screen.
+        foreach (var p in _panels.Values.Where(p => !placed.Contains(p.Id))) PlaceNextToNeighbour(p.Id, keepNeighbourInFront: true);
         owner.Closing += (_, _) => _closing = true;
         Rebuild();
         owner.Loaded += (_, _) => { foreach (var f in Layout.Floating.ToList()) OpenWindow(f); };
@@ -68,7 +75,16 @@ public sealed class DockHost : Grid
         Layout.Hidden.Remove(id);
         var (zone, own) = Home(id);
         Layout.Dock(id, zone, own);
+        PlaceNextToNeighbour(id, keepNeighbourInFront: false);
         Rebuild();
+    }
+
+    private void PlaceNextToNeighbour(string id, bool keepNeighbourInFront)
+    {
+        if (_panels[id].HomeWith is not { } with || Layout.Find(with) is not { } at) return;
+        var front = at.Group.Selected;
+        Layout.DockWith(id, with);
+        if (keepNeighbourInFront) Layout.Find(with)!.Value.Group.Selected = front;
     }
 
     public void Hide(string id)

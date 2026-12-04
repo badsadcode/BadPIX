@@ -187,7 +187,7 @@ public sealed partial class CanvasController
         else
         {
             var layer = Document.ActiveLayer;
-            if (layer.IsGroup) { Notice?.Invoke("The magic wand looks at a layer's pixels: pick a layer, or tick \"All layers\"."); return; }
+            if (!layer.HasPixels) { Notice?.Invoke("The magic wand looks at a layer's pixels: pick a layer, or tick \"All layers\"."); return; }
             pixel = (px, py) => Document.PixelOf(layer, px, py);
         }
         var shape = SelectionOps.MagicWand(Document.Width, Document.Height, pixel, x, y, WandTolerance, WandContiguous);

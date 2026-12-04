@@ -26,7 +26,8 @@ public sealed class LayerMask
 }
 
 /// <summary>
-/// A node of the layer stack: a raster layer (pixels) or a group (a folder of layers). Layer objects live as long as
+/// A node of the layer stack: a raster layer (pixels), a group (a folder of layers) or an adjustment layer (no pixels:
+/// it recolours everything below it in its group, see <see cref="Adjustment"/>). Layer objects live as long as
 /// anything refers to them, the undo history included: deleting a layer only takes it out of the tree, so undo can put
 /// the very same object back.
 /// </summary>
@@ -41,6 +42,11 @@ public sealed class Layer
 
     public Guid Id { get; init; } = Guid.NewGuid();
     public bool IsGroup { get; }
+    /// <summary>Set on adjustment layers (null on raster layers and groups). Immutable settings: edits replace it.</summary>
+    public Adjustment? Adjustment { get; set; }
+    public bool IsAdjustment => Adjustment != null;
+    /// <summary>A raster layer: it has pixels of its own (groups and adjustment layers don't).</summary>
+    public bool HasPixels => !IsGroup && Adjustment == null;
     public string Name { get; set; }
     public bool Visible { get; set; } = true;
     /// <summary>0..1</summary>
@@ -72,7 +78,7 @@ public sealed class Layer
     {
         var copy = new Layer(name, IsGroup)
         {
-            Visible = Visible, Opacity = Opacity, Blend = Blend, LockPixels = LockPixels, LockAlpha = LockAlpha,
+            Visible = Visible, Opacity = Opacity, Blend = Blend, LockPixels = LockPixels, LockAlpha = LockAlpha, Adjustment = Adjustment,
             Mask = Mask?.Duplicate(), MaskEnabled = MaskEnabled, Collapsed = Collapsed,
         };
         foreach (var (k, t) in Tiles.Tiles) copy.Tiles.Set(k, t);
@@ -104,21 +110,21 @@ public sealed record LayerStackState(IReadOnlyList<Layer> Root, IReadOnlyList<La
 }
 
 public sealed record LayerState(Layer Layer, string Name, bool Visible, float Opacity, BlendMode Blend, bool LockPixels, bool LockAlpha,
-    LayerMask? Mask, bool MaskEnabled, IReadOnlyList<Layer> Children)
+    LayerMask? Mask, bool MaskEnabled, IReadOnlyList<Layer> Children, Adjustment? Adjustment = null)
 {
     public static LayerState Of(Layer l) =>
-        new(l, l.Name, l.Visible, l.Opacity, l.Blend, l.LockPixels, l.LockAlpha, l.Mask, l.MaskEnabled, l.ChildList.ToList());
+        new(l, l.Name, l.Visible, l.Opacity, l.Blend, l.LockPixels, l.LockAlpha, l.Mask, l.MaskEnabled, l.ChildList.ToList(), l.Adjustment);
 
     public void ApplyTo(Layer l)
     {
         l.Name = Name; l.Visible = Visible; l.Opacity = Opacity; l.Blend = Blend; l.LockPixels = LockPixels; l.LockAlpha = LockAlpha;
-        l.Mask = Mask; l.MaskEnabled = MaskEnabled;
+        l.Mask = Mask; l.MaskEnabled = MaskEnabled; l.Adjustment = Adjustment;
         l.ChildList.Clear();
         l.ChildList.AddRange(Children);
     }
 
     public bool SameAs(LayerState o) =>
         Layer == o.Layer && Name == o.Name && Visible == o.Visible && Opacity == o.Opacity && Blend == o.Blend &&
-        LockPixels == o.LockPixels && LockAlpha == o.LockAlpha && Mask == o.Mask && MaskEnabled == o.MaskEnabled &&
+        LockPixels == o.LockPixels && LockAlpha == o.LockAlpha && Mask == o.Mask && MaskEnabled == o.MaskEnabled && ReferenceEquals(Adjustment, o.Adjustment) &&
         Children.SequenceEqual(o.Children);
 }

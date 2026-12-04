@@ -232,7 +232,13 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
                 bool onMask = Document.EditMask;
                 if (!Document.IsEffectivelyVisible(layer)) { Notice?.Invoke($"\"{layer.Name}\" is hidden: show it to paint on it."); break; }
                 if (layer.LockPixels) { Notice?.Invoke($"\"{layer.Name}\" is locked: unlock it to paint on it."); break; }
-                if (layer.IsGroup && !onMask) { Notice?.Invoke("A group has no pixels of its own: pick a layer inside it, or paint the group's mask."); break; }
+                if (!layer.HasPixels && !onMask)
+                {
+                    Notice?.Invoke(layer.IsAdjustment
+                        ? "An adjustment layer has no pixels: paint its mask to choose where it applies."
+                        : "A group has no pixels of its own: pick a layer inside it, or paint the group's mask.");
+                    break;
+                }
                 _drag = Drag.Stroke;
                 var brush = Brush with { Mode = tool == CanvasTool.Eraser ? BrushMode.Erase : BrushMode.Paint };
                 if (onMask)

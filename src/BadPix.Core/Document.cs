@@ -51,10 +51,13 @@ public sealed class Document
     }
     private Layer? _active;
 
-    /// <summary>True while brushes paint into the active layer's mask instead of its pixels.</summary>
+    /// <summary>
+    /// True while brushes paint into the active layer's mask instead of its pixels. Always true on an adjustment layer
+    /// with a mask: there's nothing else to paint on.
+    /// </summary>
     public bool EditMask
     {
-        get => _editMask && _active?.Mask != null;
+        get => _active?.Mask != null && (_editMask || _active.IsAdjustment);
         set => _editMask = value;
     }
     private bool _editMask;
@@ -216,7 +219,7 @@ public sealed class Document
     public byte[] ToBgra() => ReferenceCompositor.Composite(this);
 
     /// <summary>The layers that have pixels (no groups), depth first.</summary>
-    public IEnumerable<Layer> RasterLayers() => AllLayers().Where(l => !l.IsGroup);
+    public IEnumerable<Layer> RasterLayers() => AllLayers().Where(l => l.HasPixels);
 
     internal int CheckedBufferSize() =>
         (long)Width * Height * 4 <= int.MaxValue ? Width * Height * 4 : throw new InvalidOperationException("Image too large for a single buffer.");

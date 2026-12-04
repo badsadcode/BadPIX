@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     private readonly DockHost _dock;
     private readonly ColorPicker _picker = new();
     private readonly LayersPanel _layers = new();
+    private readonly AdjustmentsPanel _adjustments = new();
     private readonly PenDiagnosticsPanel _diagnostics = new();
     private readonly Dictionary<CanvasTool, RadioButton> _toolButtons = [];
     private readonly DispatcherTimer _diagTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
@@ -68,6 +69,10 @@ public partial class MainWindow : Window
         _canvas.LayersChanged += OnDocumentEdited;
         _layers.Attach(_canvas);
         _layers.Notice += ShowNotice;
+        _adjustments.Attach(_canvas);
+        _adjustments.AddRequested += AddAdjustmentLayer;
+        _layers.AddAdjustmentRequested += AddAdjustmentLayer;
+        _layers.ShowAdjustmentsRequested += () => _dock.Show("adjustments");
         _canvas.DocumentEdited += _layers.RefreshActiveThumbnail;
         WireFiles();
         _host.RawSample += OnRawSample;
@@ -116,6 +121,7 @@ public partial class MainWindow : Window
     private IEnumerable<PanelDef> PanelDefs() =>
     [
         new("colour", "Colour", _picker, DockZone.Right),
+        new("adjustments", "Adjustments", _adjustments, DockZone.Right, HomeWith: "colour"),
         new("layers", "Layers", _layers, DockZone.Right),
         new("pen", "Pen diagnostics", _diagnostics, DockZone.Right, HomeOwnGroup: false),
     ];
@@ -126,7 +132,7 @@ public partial class MainWindow : Window
         RightWidth = 300,
         Right =
         [
-            new DockGroup { Panels = ["colour"], Selected = "colour", Size = 1.15 },
+            new DockGroup { Panels = ["colour", "adjustments"], Selected = "colour", Size = 1.15 },
             new DockGroup { Panels = ["layers", "pen"], Selected = "layers", Size = 1 },
         ],
     };
@@ -346,6 +352,13 @@ public partial class MainWindow : Window
     private void ShowNotice(string text) => StatusMessage.Text = text;
 
     /// <summary>Applies an edit; when nothing happened, says why (if given).</summary>
+    /// <summary>A new adjustment layer above the active one, with the Adjustments panel brought forward to set it up.</summary>
+    private void AddAdjustmentLayer(Adjustment a)
+    {
+        Run(LayerOps.AddAdjustment(_canvas.Document, a));
+        _dock.Show("adjustments");
+    }
+
     private void Run(HistoryStep? step, string? whyNot = null)
     {
         if (!_canvas.Apply(step) && whyNot != null) ShowNotice(whyNot);

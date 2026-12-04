@@ -52,6 +52,7 @@ public sealed class LayersPanel : StackPanel
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         buttons.Children.Add(Button("", "New layer (Ctrl+Shift+N)", () => Run(d => LayerOps.Add(d))));
         buttons.Children.Add(Button("", "New group (Ctrl+G puts the active layer in a group)", () => Run(LayerOps.AddGroup)));
+        buttons.Children.Add(AdjustmentButton());
         buttons.Children.Add(Button("", "Add a mask (white shows, black hides)", () => Run(LayerOps.AddMask)));
         buttons.Children.Add(Button("", "Duplicate layer (Ctrl+J)", () => Run(LayerOps.Duplicate)));
         buttons.Children.Add(Button("", "Merge down (Ctrl+E)", MergeDown));
@@ -107,6 +108,29 @@ public sealed class LayersPanel : StackPanel
     }
 
     public event Action<string>? Notice;
+    public event Action<Adjustment>? AddAdjustmentRequested;
+    /// <summary>Double-click on an adjustment layer: show its settings.</summary>
+    public event Action? ShowAdjustmentsRequested;
+
+    /// <summary>"◐": a menu of adjustments; picking one adds an adjustment layer.</summary>
+    private Button AdjustmentButton()
+    {
+        var b = new Button
+        {
+            Content = new TextBlock { Text = "◐", FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 14 },
+            ToolTip = "New adjustment layer", Width = 30, Height = 28, Margin = new Thickness(0, 0, 3, 0), Focusable = false,
+        };
+        var menu = new ContextMenu { PlacementTarget = b, Placement = PlacementMode.Top };
+        foreach (var a in Adjustment.Defaults)
+        {
+            var mi = new MenuItem { Header = a.Title, ToolTip = AdjustmentsPanel.Describe(a),
+                Icon = new TextBlock { Text = AdjustmentsPanel.Glyph(a), FontFamily = new FontFamily("Segoe UI Symbol") } };
+            mi.Click += (_, _) => AddAdjustmentRequested?.Invoke(a);
+            menu.Items.Add(mi);
+        }
+        b.Click += (_, _) => menu.IsOpen = true;
+        return b;
+    }
 
     private void SetLock(string label, Action<Layer> change)
     {
@@ -130,7 +154,7 @@ public sealed class LayersPanel : StackPanel
         if (Math.Abs(_opacity.Value - active.Opacity * 100) > 0.01) _opacity.Value = active.Opacity * 100;
         _opacityText.Text = $"{active.Opacity * 100:0} %";
         _lockAlpha.IsChecked = active.LockAlpha;
-        _lockAlpha.IsEnabled = !active.IsGroup;
+        _lockAlpha.IsEnabled = active.HasPixels;
         _lockPixels.IsChecked = active.LockPixels;
         _syncing = false;
 
@@ -192,6 +216,23 @@ public sealed class LayersPanel : StackPanel
                 Child = new TextBlock { Text = "\uE8B7", FontFamily = (FontFamily)Application.Current.FindResource("IconFont"), FontSize = 18,
                     Foreground = Brush("TextDim"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             });
+        }
+        else if (layer.Adjustment is { } adj)
+        {
+            var icon = new Border
+            {
+                Width = ThumbW, Height = ThumbH, BorderThickness = new Thickness(2), BorderBrush = Brush("BorderBrush"), Background = Brush("Bg1"),
+                ToolTip = $"{adj.Title}: double-click for its settings",
+                Child = new TextBlock { Text = AdjustmentsPanel.Glyph(adj), FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 16,
+                    Foreground = Brush("Text"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            };
+            icon.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                _canvas?.SelectLayer(layer, mask: true);
+                if (e.ClickCount == 2) ShowAdjustmentsRequested?.Invoke();
+            };
+            pictures.Children.Add(icon);
         }
         else
         {

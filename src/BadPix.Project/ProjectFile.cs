@@ -32,10 +32,10 @@ public sealed class ProjectSnapshot
 
 public sealed record LayerSnapshot(Guid Id, string Name, bool IsGroup, bool Visible, float Opacity, BlendMode Blend, bool LockPixels, bool LockAlpha,
     bool Collapsed, IReadOnlyList<KeyValuePair<TileKey, TileData>> Tiles,
-    IReadOnlyList<KeyValuePair<TileKey, TileData>>? Mask, bool MaskEnabled, IReadOnlyList<LayerSnapshot> Children)
+    IReadOnlyList<KeyValuePair<TileKey, TileData>>? Mask, bool MaskEnabled, IReadOnlyList<LayerSnapshot> Children, Adjustment? Adjustment = null)
 {
     public static LayerSnapshot Of(Layer l) => new(l.Id, l.Name, l.IsGroup, l.Visible, l.Opacity, l.Blend, l.LockPixels, l.LockAlpha,
-        l.Collapsed, l.Tiles.Tiles.ToList(), l.Mask?.Tiles.Tiles.ToList(), l.MaskEnabled, l.Children.Select(Of).ToList());
+        l.Collapsed, l.Tiles.Tiles.ToList(), l.Mask?.Tiles.Tiles.ToList(), l.MaskEnabled, l.Children.Select(Of).ToList(), l.Adjustment);
 }
 
 /// <summary>
@@ -44,6 +44,7 @@ public sealed record LayerSnapshot(Guid Id, string Name, bool IsGroup, bool Visi
 ///   mimetype                 "application/x-badpix" (first, uncompressed, like OpenRaster)
 ///   document.json            versioned description: size, the layer tree (bottom first, groups with children),
 ///                            which file holds each layer's tiles and mask
+///                            (adjustment layers have no tiles: their settings are stored inline, "adjustment")
 ///   tiles/&lt;layer-id&gt;.bin     "BPXT" header, then each non-empty tile: x, y, length, zlib-compressed BGRA8 pixels
 ///   masks/&lt;layer-id&gt;.bin     the same for masks (grey in R=G=B; missing tiles are white)
 ///   preview/merged.png       flattened preview (at most 2048 px), preview/thumb.png (256 px)
@@ -55,11 +56,12 @@ public static class ProjectFile
 {
     public const string Extension = ".badpix";
     public const string MimeType = "application/x-badpix";
-    /// <summary>1: flat list of raster layers. 2: groups (nested "children") and masks.</summary>
-    public const int FormatVersion = 2;
+    /// <summary>1: flat list of raster layers. 2: groups (nested "children") and masks. 3: adjustment layers.</summary>
+    public const int FormatVersion = 3;
     public const int BackupCount = 2;
     public const int MaxLayers = 1000;
     private static readonly byte[] TileMagic = "BPXT"u8.ToArray();
+    private static readonly JsonSerializerOptions AdjustmentJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     // ------------------------------------------------------------------ saving
 
@@ -120,7 +122,7 @@ public static class ProjectFile
             {
                 var node = new JsonObject
                 {
-                    ["type"] = l.IsGroup ? "group" : "layer",
+                    ["type"] = l.IsGroup ? "group" : l.Adjustment != null ? "adjustment" : "layer",
                     ["id"] = l.Id.ToString("N"), ["name"] = l.Name, ["visible"] = l.Visible, ["opacity"] = Math.Round(l.Opacity, 4),
                     ["blend"] = BlendName(l.Blend), ["lockPixels"] = l.LockPixels, ["lockAlpha"] = l.LockAlpha,
                 };
@@ -128,6 +130,10 @@ public static class ProjectFile
                 {
                     node["collapsed"] = l.Collapsed;
                     node["children"] = Nodes(l.Children);
+                }
+                else if (l.Adjustment != null)
+                {
+                    node["adjustment"] = JsonSerializer.SerializeToNode(l.Adjustment, AdjustmentJson);
                 }
                 else
                 {
@@ -224,7 +230,8 @@ public static class ProjectFile
         Layer ReadNode(JsonNode node, int depth)
         {
             if (++total > MaxLayers) throw new InvalidDataException($"A project can have up to {MaxLayers} layers and groups.");
-            bool isGroup = node["type"]?.GetValue<string>() == "group";
+            string type = node["type"]?.GetValue<string>() ?? "layer";
+            bool isGroup = type == "group";
             var l = new Layer(node["name"]?.GetValue<string>() ?? (isGroup ? "Group" : "Layer"), isGroup)
             {
                 Id = Guid.TryParse(node["id"]?.GetValue<string>(), out var lid) ? lid : Guid.NewGuid(),
@@ -240,6 +247,15 @@ public static class ProjectFile
             {
                 if (depth >= Document.MaxDepth) throw new InvalidDataException($"Groups are nested more than {Document.MaxDepth} deep.");
                 foreach (var c in node["children"]?.AsArray() ?? []) Document.AddChildRaw(l, ReadNode(c!, depth + 1));
+            }
+            else if (type == "adjustment")
+            {
+                try { l.Adjustment = node["adjustment"].Deserialize<Adjustment>(AdjustmentJson); }
+                catch (Exception ex) when (ex is JsonException or NotSupportedException)
+                {
+                    throw new InvalidDataException($"Adjustment layer '{l.Name}' has settings this BadPIX doesn't understand: {ex.Message}");
+                }
+                if (l.Adjustment == null) throw new InvalidDataException($"Adjustment layer '{l.Name}' has no settings.");
             }
             else
             {

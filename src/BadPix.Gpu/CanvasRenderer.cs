@@ -99,8 +99,8 @@ internal struct CompositeCB
 [StructLayout(LayoutKind.Sequential)]
 internal struct OpGpu
 {
-    public const uint Layer = 0, Begin = 1, End = 2, NoTable = 0xFFFFFFFF;
-    public const uint FlagLockAlpha = 1, FlagPassThrough = 2, FlagStrokePixels = 4, FlagStrokeMask = 8, FlagTransformed = 16;
+    public const uint Layer = 0, Begin = 1, End = 2, Adjust = 3, NoTable = 0xFFFFFFFF;
+    public const uint FlagLockAlpha = 1, FlagPassThrough = 2, FlagStrokePixels = 4, FlagStrokeMask = 8, FlagTransformed = 16, FlagHueSat = 32;
     public uint Kind, Ind, MaskInd; public float Opacity; public uint Blend, Flags, Pad0, Pad1;
     public float I0, I1, I2, I3, I4, I5, I6, I7, I8, I9, I10, I11;   // inverse transform rows (xyz used)
 }

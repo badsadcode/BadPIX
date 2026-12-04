@@ -11,7 +11,7 @@ public static class PixelOps
 {
     /// <summary>The tile set brushes paint on right now, or null when that's a group's pixels (it has none).</summary>
     private static TileSet? Target(Document doc) =>
-        doc.EditMask ? doc.ActiveLayer.Mask!.Tiles : doc.ActiveLayer.IsGroup ? null : doc.ActiveLayer.Tiles;
+        doc.EditMask ? doc.ActiveLayer.Mask!.Tiles : doc.ActiveLayer.HasPixels ? doc.ActiveLayer.Tiles : null;
 
     /// <summary>
     /// Clears the selected pixels (made transparent; on a mask: hidden, i.e. black). Needs a selection: deleting
@@ -91,7 +91,7 @@ public static class PixelOps
         var (x0, y0, x1, y1) = bounds;
         int w = x1 - x0 + 1, h = y1 - y0 + 1;
         var layer = doc.ActiveLayer;
-        if (merged == null && layer.IsGroup) return null;
+        if (merged == null && !layer.HasPixels) return null;
         var dst = new byte[w * h * 4];
         bool any = false;
         for (int y = 0; y < h; y++)

@@ -49,7 +49,7 @@ public sealed partial class CanvasController
         var layer = Document.ActiveLayer;
         if (!Document.IsEffectivelyVisible(layer)) { Notice?.Invoke($"\"{layer.Name}\" is hidden: show it to move it."); return; }
         if (Document.EditMask) { Notice?.Invoke("Moving works on the layer's pixels: click its picture in the Layers panel first."); return; }
-        if (Document.Selection != null && !layer.IsGroup)
+        if (Document.Selection != null && layer.HasPixels)
         {
             _floating = TransformOps.Lift(Document, layer);
             if (_floating == null) return;
@@ -116,7 +116,7 @@ public sealed partial class CanvasController
         var layer = Document.ActiveLayer;
         if (Document.EditMask || !Document.IsEffectivelyVisible(layer)) return;
         var move = Homography.Translation(dx, dy);
-        if (Document.Selection != null && !layer.IsGroup)
+        if (Document.Selection != null && layer.HasPixels)
         {
             if (TransformOps.Lift(Document, layer) is { } f) { AfterLift(f); ApplyAfterFloating(TransformOps.Drop(Document, f, move, "Nudge")); }
         }
@@ -135,7 +135,7 @@ public sealed partial class CanvasController
         TransformOps.Floating? floating = null;
         List<Layer> targets;
         (int X0, int Y0, int X1, int Y1)? box;
-        if (Document.Selection != null && !layer.IsGroup)
+        if (Document.Selection != null && layer.HasPixels)
         {
             box = Document.Selection.Bounds();
             floating = TransformOps.Lift(Document, layer);

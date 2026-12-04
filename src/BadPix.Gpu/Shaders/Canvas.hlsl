@@ -149,13 +149,15 @@ float4 PSMerge(VSOut i) : SV_Target
 //
 // Layer and mask tiles live in "pages" (texture arrays of PAGE slots). Every layer/mask has an indirection table
 // (tile index -> slot + 1, 0 = empty) inside one buffer. The CPU flattens the visible layer tree into a list of ops
-// (layer / begin group / end group); one thread per pixel runs the list with a small stack for groups.
+// (layer / begin group / end group / adjustment); one thread per pixel runs the list with a small stack for groups.
 // Mirror of BadPix.Core/ReferenceCompositor.cs.
 
 #define PAGE 512
 #define OP_LAYER 0
 #define OP_BEGIN 1
 #define OP_END 2
+#define OP_ADJUST 3
+#define LUT_SIZE 1024
 #define NO_TABLE 0xFFFFFFFF
 #define MAX_DEPTH 8
 
@@ -167,7 +169,8 @@ struct Op
     float Opacity;
     uint  Blend;
     uint  Flags;     // 1 = alpha locked, 2 = pass-through group, 4 = live stroke on pixels, 8 = live stroke on mask,
-                     // 16 = shown through a transform (move / free transform preview)
+                     // 16 = shown through a transform (move / free transform preview),
+                     // 32 = adjustment is hue/saturation (parameters in InvRow0.xyz), else a lookup table at Ind
     uint2 Pad;
     float4 InvRow0;  // document -> source transform rows (projective), used with flag 16
     float4 InvRow1;
@@ -200,6 +203,7 @@ Texture2DArray<float4> Page5 : register(t9);
 Texture2DArray<float4> Page6 : register(t10);
 Texture2DArray<float4> Page7 : register(t11);
 Texture2DArray<float>  CSel  : register(t12);
+StructuredBuffer<float4> Luts : register(t13);   // adjustment lookup tables, LUT_SIZE entries each, rgb per entry
 RWTexture2DArray<unorm float4> CompositeOut : register(u0);
 
 float StrokeAlpha(uint tile, int2 local)
@@ -275,6 +279,60 @@ float MaskValue(Op op, uint tile, int2 local)
     return v;
 }
 
+// ---- adjustments (mirror of BadPix.Core/Adjustments.cs, AdjustmentMath)
+
+// A lookup table read with linear interpolation (AdjustmentMath.Sample).
+float LutAt(uint start, uint ch, float v)
+{
+    float x = saturate(v) * (LUT_SIZE - 1);
+    uint i = min((uint)x, LUT_SIZE - 2);
+    float t = x - i;
+    float a = Luts[start + i][ch], b = Luts[start + i + 1][ch];
+    return a + (b - a) * t;
+}
+
+float3 RgbToHsl(float3 c)
+{
+    float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+    float l = (mx + mn) / 2, d = mx - mn;
+    if (d <= 1e-6) return float3(0, 0, l);
+    float s = d / (1 - abs(2 * l - 1));
+    float h = mx == c.r ? (c.g - c.b) / d : (mx == c.g ? (c.b - c.r) / d + 2 : (c.r - c.g) / d + 4);
+    h /= 6;
+    if (h < 0) h += 1;
+    return float3(h, saturate(s), l);
+}
+
+float HslCh(float n, float3 hsl)
+{
+    float c = (1 - abs(2 * hsl.z - 1)) * hsl.y;
+    float k = fmod(n + hsl.x * 12, 12);
+    return hsl.z - c / 2 * max(-1, min(min(k - 3, 9 - k), 1));
+}
+
+// p = hue / 360, saturation, lightness (AdjustmentMath.HueSat)
+float3 HueSat(float3 c, float3 p)
+{
+    float3 hsl = RgbToHsl(c);
+    hsl.x += p.x;
+    hsl.x -= floor(hsl.x);
+    hsl.y = saturate(hsl.y * (1 + p.y));
+    float3 r = float3(HslCh(0, hsl), HslCh(8, hsl), HslCh(4, hsl));
+    if (p.z > 0) r += (1 - r) * p.z;
+    else if (p.z < 0) r *= 1 + p.z;
+    return saturate(r);
+}
+
+// An adjustment layer over the backdrop: alpha unchanged (AdjustmentMath.Composite).
+float4 Adjust(float4 acc, Op op, float t)
+{
+    if (acc.a <= 0 || t <= 0) return acc;
+    float3 a = (op.Flags & 32) != 0 ? HueSat(acc.rgb, op.InvRow0.xyz)
+                                    : float3(LutAt(op.Ind, 0, acc.r), LutAt(op.Ind, 1, acc.g), LutAt(op.Ind, 2, acc.b));
+    float3 mixed = float3(BlendC(op.Blend, acc.r, a.r), BlendC(op.Blend, acc.g, a.g), BlendC(op.Blend, acc.b, a.b));
+    return float4(acc.rgb + (mixed - acc.rgb) * t, acc.a);
+}
+
 [numthreads(8, 8, 1)]
 void CSComposite(uint3 id : SV_DispatchThreadID)
 {
@@ -304,6 +362,10 @@ void CSComposite(uint3 id : SV_DispatchThreadID)
                 if ((op.Flags & 4) != 0)
                     c = Merge(c, StrokeAlpha(tile, local), CStrokeMode, CStrokeColor.rgb, (op.Flags & 1) != 0);
                 if (c.a > 0) acc = Over(acc, c, op.Blend, op.Opacity * MaskValue(op, tile, local));
+            }
+            else if (op.Kind == OP_ADJUST)
+            {
+                acc = Adjust(acc, op, op.Opacity * MaskValue(op, tile, local));
             }
             else if (op.Kind == OP_BEGIN)
             {

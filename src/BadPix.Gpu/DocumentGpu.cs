@@ -61,9 +61,9 @@ public sealed class DocumentGpu : IDisposable
     private readonly Dictionary<(Layer Layer, bool Mask), int[]> _slots = [];
 
     // buffers describing the tree to the composite shader
-    private ID3D11Buffer? _indirect, _ops, _tileList;
-    private ID3D11ShaderResourceView? _indirectSrv, _opsSrv, _tileListSrv;
-    private int _indirectCapacity, _opsCapacity, _opCount;
+    private ID3D11Buffer? _indirect, _ops, _tileList, _luts;
+    private ID3D11ShaderResourceView? _indirectSrv, _opsSrv, _tileListSrv, _lutsSrv;
+    private int _indirectCapacity, _opsCapacity, _opCount, _lutsCapacity;
     private bool _stackDirty = true;
     private readonly HashSet<int> _dirtyTiles = [];
 
@@ -165,7 +165,7 @@ public sealed class DocumentGpu : IDisposable
         var wanted = new HashSet<(Layer, bool)>();
         foreach (var l in _doc.AllLayers())
         {
-            if (!l.IsGroup) wanted.Add((l, false));
+            if (l.HasPixels) wanted.Add((l, false));
             if (l.Mask != null) wanted.Add((l, true));
         }
         foreach (var gone in _slots.Keys.Where(k => !wanted.Contains(k)).ToList())
@@ -305,6 +305,8 @@ public sealed class DocumentGpu : IDisposable
             n++;
         }
         var ops = new List<OpGpu>();
+        var luts = new List<Vector4>();                       // adjustment lookup tables, one after another
+        var lutAt = new Dictionary<Adjustment, uint>(ReferenceEqualityComparer.Instance);
         void Emit(IReadOnlyList<Layer> layers)
         {
             foreach (var l in layers)
@@ -313,7 +315,27 @@ public sealed class DocumentGpu : IDisposable
                 uint maskInd = l.HasActiveMask ? offsets[(l, true)] : OpGpu.NoTable;
                 uint strokeFlags = _strokeBrush != null && _strokeLayer == l ? (_strokeOnMask ? OpGpu.FlagStrokeMask : OpGpu.FlagStrokePixels) : 0;
                 if (strokeFlags == OpGpu.FlagStrokeMask && maskInd == OpGpu.NoTable) maskInd = offsets[(l, true)]; // painting a disabled mask: show it while painting
-                if (l.IsGroup)
+                if (l.Adjustment is { } adj)
+                {
+                    var op = new OpGpu { Kind = OpGpu.Adjust, MaskInd = maskInd, Opacity = l.Opacity, Blend = (uint)l.Blend, Flags = strokeFlags };
+                    if (adj is HueSaturationAdjustment hs)
+                    {
+                        op.Flags |= OpGpu.FlagHueSat;
+                        (op.I0, op.I1, op.I2) = (hs.Hue / 360f, hs.Saturation, hs.Lightness);
+                    }
+                    else
+                    {
+                        if (!lutAt.TryGetValue(adj, out var at))
+                        {
+                            lutAt[adj] = at = (uint)luts.Count;
+                            var lut = AdjustmentMath.Lut(adj)!;
+                            for (int i = 0; i < AdjustmentMath.LutSize; i++) luts.Add(new Vector4(lut[i * 3], lut[i * 3 + 1], lut[i * 3 + 2], 0));
+                        }
+                        op.Ind = at;
+                    }
+                    ops.Add(op);
+                }
+                else if (l.IsGroup)
                 {
                     uint pass = l.Blend == BlendMode.PassThrough ? OpGpu.FlagPassThrough : 0;
                     ops.Add(new OpGpu { Kind = OpGpu.Begin, Flags = pass, MaskInd = OpGpu.NoTable });
@@ -360,8 +382,18 @@ public sealed class DocumentGpu : IDisposable
                 CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, (uint)stride));
             _opsSrv = Device.CreateShaderResourceView(_ops);
         }
+        var lutArray = luts.Count > 0 ? luts.ToArray() : [Vector4.Zero];
+        if (_luts == null || _lutsCapacity < lutArray.Length)
+        {
+            _lutsSrv?.Dispose(); _luts?.Dispose();
+            _lutsCapacity = Math.Max(lutArray.Length, AdjustmentMath.LutSize);
+            _luts = Device.CreateBuffer(new BufferDescription((uint)(_lutsCapacity * 16), BindFlags.ShaderResource, ResourceUsage.Default,
+                CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16));
+            _lutsSrv = Device.CreateShaderResourceView(_luts);
+        }
         UpdateBuffer(_indirect, ind);
         UpdateBuffer(_ops, opArray);
+        UpdateBuffer(_luts, lutArray);
         _stackDirty = false;
     }
 
@@ -403,11 +435,12 @@ public sealed class DocumentGpu : IDisposable
         Ctx.CSSetShaderResource(3, _maskSrv);
         for (int p = 0; p < MaxPages; p++) Ctx.CSSetShaderResource((uint)(4 + p), p < _pages.Count ? _pages[p].Srv : null!);
         Ctx.CSSetShaderResource(12, _selSrv);
+        Ctx.CSSetShaderResource(13, _lutsSrv!);
         Ctx.CSSetUnorderedAccessView(0, _compositeUav);
         // One dispatch, at most 65535 tiles in Z (we have ≤ 2048).
         Ctx.Dispatch(Tile.Size / 8, Tile.Size / 8, (uint)tiles.Length);
         Ctx.CSSetUnorderedAccessView(0, null!);
-        for (uint i = 0; i < 13; i++) Ctx.CSSetShaderResource(i, null!);
+        for (uint i = 0; i < 14; i++) Ctx.CSSetShaderResource(i, null!);
         foreach (var t in tiles) Ctx.GenerateMips(CompositeSliceSrv((int)t));
     }
 
@@ -678,7 +711,7 @@ public sealed class DocumentGpu : IDisposable
         foreach (var v in _compositeSliceSrv) v?.Dispose();
         foreach (var p in _pages) { foreach (var v in p.Rtv) v?.Dispose(); p.Srv.Dispose(); p.Tex.Dispose(); }
         _staging?.Dispose();
-        _indirectSrv?.Dispose(); _indirect?.Dispose(); _opsSrv?.Dispose(); _ops?.Dispose(); _tileListSrv?.Dispose(); _tileList?.Dispose();
+        _indirectSrv?.Dispose(); _indirect?.Dispose(); _opsSrv?.Dispose(); _ops?.Dispose(); _tileListSrv?.Dispose(); _tileList?.Dispose(); _lutsSrv?.Dispose(); _luts?.Dispose();
         _maskUav.Dispose(); _maskSrv.Dispose(); _mask.Dispose();
         _compositeUav.Dispose(); _compositeSrv.Dispose(); _composite.Dispose();
         _scratchSrv.Dispose(); _scratch.Dispose();
