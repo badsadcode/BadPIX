@@ -84,7 +84,7 @@ No phone? No problem. BadPIX works perfectly fine without it.
 |---|---|---|
 | 1. The canvas | Open a picture, paint on it with pressure, zoom, undo | 🎨 First version works |
 | 2. Layers | Stack things, hide things, save your work | 🎨 First version works |
-| 3. Selections & tweaks | Cut out, move, rotate, adjust colours | ⏳ Planned |
+| 3. Selections & tweaks | Cut out, move, rotate, adjust colours | 🎨 Selections work · moving and colour tweaks next |
 | 4. Colour that's correct | Same colours on every screen and every export | ⏳ Planned |
 | 5. Everything else | Photo magic, fancy brushes, text, game art, the phone app | 🌱 Growing |
 
@@ -95,6 +95,7 @@ No phone? No problem. BadPIX works perfectly fine without it.
 | 🖌️ Painting | Round brush and eraser with size, opacity, flow, hardness, smoothing; pen pressure for size and/or flow; the pen's eraser end erases |
 | ✋ Moving around | Zoom at the cursor, pan, rotate and mirror the view, fit and 100 % |
 | 🥞 Layers | Add, duplicate, delete, reorder, hide, rename; opacity; 13 blend modes (multiply, screen, overlay…); lock transparency or pixels; merge down; flatten |
+| ⬚ Selections | Rectangle, ellipse, lasso, polygon lasso, magic wand; add / subtract / intersect; select all, invert, feather, grow, shrink. Painting stays inside the selection. Delete, fill, cut, copy and paste (also images from other apps), mask from selection |
 | 📁 Groups & masks | Folders of layers (nested, with their own opacity and blend mode, or "pass through"); masks on layers and groups that you paint with the brush: black hides, white shows |
 | 💾 Saving | Save your work as a `.badpix` project with all its layers; autosave every two minutes; if BadPIX crashes, it offers your work back next time |
 | ↩️ Undo | Undo and redo every stroke and every layer change |
@@ -102,7 +103,8 @@ No phone? No problem. BadPIX works perfectly fine without it.
 | 📂 Files | Open PNG, JPEG, TIFF, BMP, GIF, WebP and anything else Windows can read; export PNG, JPEG, TIFF, BMP |
 | 🖊️ Pen check | A diagnostics panel that shows what your pen really reports (pressure, tilt, samples per second) |
 
-**Not yet (and not faked):** 16-bit editing, colour management, selections, text, the phone app. WinTab support exists but hasn't met a real WinTab
+**Not yet (and not faked):** moving and transforming, crop, adjustment layers, 16-bit editing, colour management, text,
+the phone app. WinTab support exists but hasn't met a real WinTab
 driver yet.
 
 ![Concept art of BadPIX](docs/concept-mockup.webp)

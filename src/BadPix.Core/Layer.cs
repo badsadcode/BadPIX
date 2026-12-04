@@ -91,11 +91,15 @@ public sealed class Layer
     public override string ToString() => Name;
 }
 
-/// <summary>Everything about the layer tree except pixels: undo uses it to put the tree back exactly as it was.</summary>
-public sealed record LayerStackState(IReadOnlyList<Layer> Root, IReadOnlyList<LayerState> Nodes, Guid ActiveId, bool EditMask)
+/// <summary>
+/// Everything about the document except pixels (the layer tree and the selection): undo uses it to put things back
+/// exactly as they were.
+/// </summary>
+public sealed record LayerStackState(IReadOnlyList<Layer> Root, IReadOnlyList<LayerState> Nodes, Guid ActiveId, bool EditMask, Selection? Selection = null)
 {
     public bool SameAs(LayerStackState o) =>
-        Root.SequenceEqual(o.Root) && Nodes.Count == o.Nodes.Count && Nodes.Zip(o.Nodes).All(p => p.First.SameAs(p.Second));
+        Root.SequenceEqual(o.Root) && Nodes.Count == o.Nodes.Count && Nodes.Zip(o.Nodes).All(p => p.First.SameAs(p.Second)) &&
+        Selection == o.Selection;
 }
 
 public sealed record LayerState(Layer Layer, string Name, bool Visible, float Opacity, BlendMode Blend, bool LockPixels, bool LockAlpha,

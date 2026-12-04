@@ -8,11 +8,17 @@ using Vortice.Mathematics;
 
 namespace BadPix.Gpu;
 
-/// <summary>What the display pass needs besides the document: the view and the brush outline.</summary>
+/// <summary>
+/// What the display pass needs besides the document: the view, the brush outline, the marching-ants animation step and
+/// any outlines being drawn right now (screen pixels: a rectangle or lasso while dragging).
+/// </summary>
 public readonly record struct DisplayState(
     ViewTransform View, int Width, int Height,
     Vector2? Cursor, float CursorRadius,
-    (float R, float G, float B) Workspace);
+    (float R, float G, float B) Workspace,
+    uint AntPhase = 0,
+    IReadOnlyList<IReadOnlyList<Vector2>>? Outlines = null,
+    bool CloseOutlines = true);
 
 /// <summary>The GPU has no room for more layer tiles (see <see cref="DocumentGpu.MaxSlots"/>).</summary>
 public sealed class GpuTileBudgetException(string message) : Exception(message);
@@ -59,6 +65,15 @@ public sealed class DocumentGpu : IDisposable
     private int _indirectCapacity, _opsCapacity, _opCount;
     private bool _stackDirty = true;
     private readonly HashSet<int> _dirtyTiles = [];
+
+    // the selection, as one 8-bit value per pixel (full grid)
+    private readonly ID3D11Texture2D _sel;
+    private readonly ID3D11ShaderResourceView _selSrv;
+    private Selection? _selShown;
+
+    // overlay outlines
+    private ID3D11Buffer? _lineVb;
+    private int _lineVbCapacity;
 
     private ID3D11Texture2D? _staging;
     private int _stagingSlices;
@@ -108,6 +123,14 @@ public sealed class DocumentGpu : IDisposable
             BindFlags = BindFlags.ShaderResource,
         });
         _scratchSrv = Device.CreateShaderResourceView(_scratch);
+        _sel = Device.CreateTexture2D(new Texture2DDescription
+        {
+            Width = Tile.Size, Height = Tile.Size, MipLevels = 1, ArraySize = (uint)_tileCount,
+            Format = Format.R8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.ShaderResource,
+        });
+        _selSrv = Device.CreateShaderResourceView(_sel);
+        UploadSelection(null);
         _tileList = Device.CreateBuffer(new BufferDescription((uint)(_tileCount * 4), BindFlags.ShaderResource, ResourceUsage.Default,
             CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 4));
         _tileListSrv = Device.CreateShaderResourceView(_tileList);
@@ -174,6 +197,28 @@ public sealed class DocumentGpu : IDisposable
                 Ctx.UpdateSubresource(Page(slot).Tex, (uint)(slot % PageSlots), null, (nint)p, Tile.Stride, 0);
         }
         _dirtyTiles.Add(ti);
+    }
+
+    /// <summary>Shows <paramref name="selection"/> (marching ants) and clips painting to it. Cheap when unchanged.</summary>
+    public void SetSelection(Selection? selection)
+    {
+        if (selection == _selShown) return;
+        UploadSelection(selection);
+    }
+
+    private unsafe void UploadSelection(Selection? selection)
+    {
+        var zero = new byte[Tile.Size * Tile.Size];
+        for (int ty = 0; ty < _doc.TilesY; ty++)
+        for (int tx = 0; tx < _doc.TilesX; tx++)
+        {
+            var k = new TileKey(tx, ty);
+            bool had = _selShown?.Get(k) != null, has = selection?.Get(k) != null;
+            if (!had && !has && _selShown != null) continue; // stays empty
+            var v = has ? selection!.Values(k) : zero;
+            fixed (byte* p = v) Ctx.UpdateSubresource(_sel, (uint)TileIndex(k), null, (nint)p, Tile.Size, 0);
+        }
+        _selShown = selection;
     }
 
     public void InvalidateAll()
@@ -317,6 +362,7 @@ public sealed class DocumentGpu : IDisposable
         {
             TilesX = (uint)_doc.TilesX, DocW = _doc.Width, DocH = _doc.Height, OpCount = (uint)_opCount,
             StrokeMode = brush?.Mode == BrushMode.Erase ? 1u : 0u, StrokeOpacity = brush?.Opacity ?? 0,
+            UseSel = _selShown != null ? 1u : 0u,
             StrokeR = (brush?.Color.R ?? 0) / 255f, StrokeG = (brush?.Color.G ?? 0) / 255f, StrokeB = (brush?.Color.B ?? 0) / 255f, StrokeA = 1,
         };
         Ctx.UpdateSubresource(in cb, _r.CompositeConstants);
@@ -327,11 +373,12 @@ public sealed class DocumentGpu : IDisposable
         Ctx.CSSetShaderResource(2, _opsSrv!);
         Ctx.CSSetShaderResource(3, _maskSrv);
         for (int p = 0; p < MaxPages; p++) Ctx.CSSetShaderResource((uint)(4 + p), p < _pages.Count ? _pages[p].Srv : null!);
+        Ctx.CSSetShaderResource(12, _selSrv);
         Ctx.CSSetUnorderedAccessView(0, _compositeUav);
         // One dispatch, at most 65535 tiles in Z (we have ≤ 2048).
         Ctx.Dispatch(Tile.Size / 8, Tile.Size / 8, (uint)tiles.Length);
         Ctx.CSSetUnorderedAccessView(0, null!);
-        for (uint i = 0; i < 4 + MaxPages; i++) Ctx.CSSetShaderResource(i, null!);
+        for (uint i = 0; i < 13; i++) Ctx.CSSetShaderResource(i, null!);
         foreach (var t in tiles) Ctx.GenerateMips(CompositeSliceSrv((int)t));
     }
 
@@ -459,6 +506,7 @@ public sealed class DocumentGpu : IDisposable
         {
             R = brush.Color.R / 255f, G = brush.Color.G / 255f, B = brush.Color.B / 255f, Opacity = brush.Opacity,
             Mode = brush.Mode == BrushMode.Erase ? 1u : 0u, LockAlpha = !mask && layer.LockAlpha ? 1u : 0u,
+            UseSel = _selShown != null ? 1u : 0u,
         };
         Ctx.VSSetShader(_r.FullScreen);
         Ctx.PSSetShader(_r.MergeShader);
@@ -481,9 +529,11 @@ public sealed class DocumentGpu : IDisposable
             Ctx.OMSetRenderTargets(rtv);
             Ctx.PSSetShaderResource(0, _scratchSrv);
             Ctx.PSSetShaderResource(1, _maskSrv);
+            Ctx.PSSetShaderResource(2, _selSrv);
             Ctx.Draw(3, 0);
             Ctx.PSSetShaderResource(0, null!);
             Ctx.PSSetShaderResource(1, null!);
+            Ctx.PSSetShaderResource(2, null!);
             Ctx.OMSetRenderTargets((ID3D11RenderTargetView)null!);
             _dirtyTiles.Add(ti);
         }
@@ -537,7 +587,7 @@ public sealed class DocumentGpu : IDisposable
             M11 = inv.M11, M12 = inv.M12, M21 = inv.M21, M22 = inv.M22, M31 = inv.M31, M32 = inv.M32,
             Zoom = (float)zoom, Lod = zoom < 1 ? (float)Math.Min(Mips - 1, Math.Log2(1 / zoom)) : 0,
             TilesX = (uint)_doc.TilesX, TilesY = (uint)_doc.TilesY, DocW = _doc.Width, DocH = _doc.Height,
-            Nearest = zoom >= 3 ? 1u : 0u,
+            Nearest = zoom >= 3 ? 1u : 0u, HasSel = _selShown != null ? 1u : 0u, AntPhase = s.AntPhase,
             CursorX = s.Cursor?.X ?? 0, CursorY = s.Cursor?.Y ?? 0, CursorRadius = s.CursorRadius, CursorVisible = s.Cursor != null ? 1 : 0,
             WorkR = s.Workspace.R, WorkG = s.Workspace.G, WorkB = s.Workspace.B, WorkA = 1,
         };
@@ -552,9 +602,45 @@ public sealed class DocumentGpu : IDisposable
         Ctx.PSSetConstantBuffer(0, _r.DisplayConstants);
         Ctx.PSSetSampler(0, _r.Trilinear);
         Ctx.PSSetShaderResource(0, _compositeSrv);
+        Ctx.PSSetShaderResource(1, _selSrv);
         Ctx.Draw(3, 0);
         Ctx.PSSetShaderResource(0, null!);
+        Ctx.PSSetShaderResource(1, null!);
+        if (s.Outlines is { Count: > 0 } outlines) DrawOutlines(outlines, s.CloseOutlines, s.Width, s.Height, s.AntPhase);
         Ctx.OMSetRenderTargets((ID3D11RenderTargetView)null!);
+    }
+
+    /// <summary>Dashed black-and-white lines (screen pixels): shapes and lasso paths while they're being drawn.</summary>
+    private unsafe void DrawOutlines(IReadOnlyList<IReadOnlyList<Vector2>> outlines, bool close, int w, int h, uint phase)
+    {
+        var verts = new List<Vector2>();
+        foreach (var o in outlines)
+        {
+            for (int i = 0; i + 1 < o.Count; i++) { verts.Add(o[i] + new Vector2(0.5f)); verts.Add(o[i + 1] + new Vector2(0.5f)); }
+            if (close && o.Count > 2) { verts.Add(o[^1] + new Vector2(0.5f)); verts.Add(o[0] + new Vector2(0.5f)); }
+        }
+        if (verts.Count == 0) return;
+        if (_lineVb == null || _lineVbCapacity < verts.Count)
+        {
+            _lineVb?.Dispose();
+            _lineVbCapacity = Math.Max(verts.Count, 1024);
+            _lineVb = Device.CreateBuffer(new BufferDescription((uint)(_lineVbCapacity * 8), BindFlags.VertexBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write));
+        }
+        var map = Ctx.Map(_lineVb, 0, MapMode.WriteDiscard);
+        var span = new Span<Vector2>((void*)map.DataPointer, verts.Count);
+        for (int i = 0; i < verts.Count; i++) span[i] = verts[i];
+        Ctx.Unmap(_lineVb, 0);
+        var cb = new Vector4(w, h, BitConverter.UInt32BitsToSingle(phase), 0);
+        Ctx.UpdateSubresource(in cb, _r.LineConstants);
+        Ctx.IASetInputLayout(_r.LineLayout);
+        Ctx.IASetPrimitiveTopology(PrimitiveTopology.LineList);
+        Ctx.IASetVertexBuffer(0, _lineVb, 8, 0);
+        Ctx.VSSetShader(_r.LineVs);
+        Ctx.VSSetConstantBuffer(0, _r.LineConstants);
+        Ctx.PSSetShader(_r.LinePs);
+        Ctx.PSSetConstantBuffer(0, _r.LineConstants);
+        Ctx.Draw((uint)verts.Count, 0);
+        Ctx.IASetInputLayout(null);
     }
 
     public void Dispose()
@@ -566,5 +652,7 @@ public sealed class DocumentGpu : IDisposable
         _maskUav.Dispose(); _maskSrv.Dispose(); _mask.Dispose();
         _compositeUav.Dispose(); _compositeSrv.Dispose(); _composite.Dispose();
         _scratchSrv.Dispose(); _scratch.Dispose();
+        _selSrv.Dispose(); _sel.Dispose();
+        _lineVb?.Dispose();
     }
 }

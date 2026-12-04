@@ -37,16 +37,18 @@ public sealed class ReferenceStroke(Document doc, Layer layer, BrushSettings bru
         var changes = new List<TileChange>();
         var (cr, cg, cb) = (brush.Color.R / 255f, brush.Color.G / 255f, brush.Color.B / 255f);
         var target = mask ? layer.Mask!.Tiles : layer.Tiles;
+        var selection = doc.Selection;
         bool lockAlpha = !mask && layer.LockAlpha;
         foreach (var (key, strokeMask) in _mask)
         {
+            var sel = selection?.Values(key);
             var old = target.Get(key);
             var px = new byte[Tile.ByteCount];
             if (old != null) old.Pixels.CopyTo(px);
             else if (target.WhiteByDefault) px.AsSpan().Fill(255);
             for (int i = 0; i < strokeMask.Length; i++)
             {
-                float sa = strokeMask[i] * brush.Opacity;
+                float sa = strokeMask[i] * brush.Opacity * (sel != null ? sel[i] / 255f : 1f); // painting stays inside the selection
                 if (sa <= 0) continue;
                 int o = i * 4;
                 var (r, g, b, a) = BrushMath.Merge(px[o + 2] / 255f, px[o + 1] / 255f, px[o] / 255f, px[o + 3] / 255f, sa, brush.Mode, cr, cg, cb, lockAlpha);

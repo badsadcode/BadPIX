@@ -17,11 +17,12 @@
             <Setter Property="Margin" Value="0,0,0,6"/>
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontFamily" Value="{StaticResource IconFont}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Border x:Name="b" CornerRadius="8" Background="Transparent">
-                            <TextBlock Text="{TemplateBinding Content}" FontFamily="{StaticResource IconFont}" FontSize="18"
+                            <TextBlock Text="{TemplateBinding Content}" FontFamily="{TemplateBinding FontFamily}" FontSize="18"
                                        HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" x:Name="t"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -103,6 +104,25 @@
                 <MenuItem Header="_Edit">
                     <MenuItem x:Name="UndoItem" Header="_Undo" InputGestureText="Ctrl+Z" Click="Undo_Click"/>
                     <MenuItem x:Name="RedoItem" Header="_Redo" InputGestureText="Ctrl+Shift+Z" Click="Redo_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Cu_t" InputGestureText="Ctrl+X" Click="Cut_Click"/>
+                    <MenuItem Header="_Copy" InputGestureText="Ctrl+C" Click="Copy_Click"/>
+                    <MenuItem Header="Copy _merged" InputGestureText="Ctrl+Shift+C" Click="CopyMerged_Click"/>
+                    <MenuItem Header="_Paste as new layer" InputGestureText="Ctrl+V" Click="Paste_Click"/>
+                    <Separator/>
+                    <MenuItem Header="_Delete selected" InputGestureText="Del" Click="DeleteSel_Click"/>
+                    <MenuItem Header="_Fill with colour" InputGestureText="Alt+Backspace" Click="Fill_Click"/>
+                </MenuItem>
+                <MenuItem Header="_Select">
+                    <MenuItem Header="_All" InputGestureText="Ctrl+A" Click="SelectAll_Click"/>
+                    <MenuItem Header="_Deselect" InputGestureText="Ctrl+D" Click="Deselect_Click"/>
+                    <MenuItem Header="_Invert" InputGestureText="Ctrl+Shift+I" Click="SelectInvert_Click"/>
+                    <Separator/>
+                    <MenuItem Header="_Feather…" InputGestureText="Shift+F6" Click="Feather_Click"/>
+                    <MenuItem Header="_Grow…" Click="Grow_Click"/>
+                    <MenuItem Header="_Shrink…" Click="Shrink_Click"/>
+                    <Separator/>
+                    <MenuItem Header="_Mask from selection" Click="MaskAdd_Click"/>
                 </MenuItem>
                 <MenuItem Header="_Layer">
                     <MenuItem Header="_New layer" InputGestureText="Ctrl+Shift+N" Click="LayerNew_Click"/>
@@ -136,7 +156,7 @@
                     <MenuItem Header="Rotate _left 15°" InputGestureText="4" Click="RotLeft_Click"/>
                     <MenuItem Header="Rotate _right 15°" InputGestureText="6" Click="RotRight_Click"/>
                     <MenuItem Header="Reset rotation" InputGestureText="5" Click="RotReset_Click"/>
-                    <MenuItem Header="_Mirror view" InputGestureText="M" Click="Mirror_Click"/>
+                    <MenuItem Header="_Mirror view" InputGestureText="Shift+M" Click="Mirror_Click"/>
                 </MenuItem>
                 <MenuItem Header="_Pen">
                     <MenuItem x:Name="InkItem" Header="Windows Ink" IsCheckable="True" IsChecked="True" Click="Ink_Click"/>
@@ -174,7 +194,24 @@
 
         <!-- tool options -->
         <Border Grid.Row="1" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,1">
-            <WrapPanel Orientation="Horizontal" MinHeight="44" Margin="0,2,0,2">
+            <Grid>
+            <WrapPanel x:Name="SelectOptions" Orientation="Horizontal" MinHeight="44" Margin="0,2,0,2" Visibility="Collapsed">
+                <TextBlock x:Name="SelectToolName" Text="Selection" FontWeight="SemiBold" VerticalAlignment="Center" Margin="14,0,4,0" Width="110"/>
+                <TextBlock Text="Mode" Style="{StaticResource OptLabel}"/>
+                <RadioButton x:Name="ModeReplace" Content="New" GroupName="SelMode" IsChecked="True" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="New selection" Checked="SelMode_Checked"/>
+                <RadioButton x:Name="ModeAdd" Content="Add" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Add to the selection (or hold Shift)" Checked="SelMode_Checked"/>
+                <RadioButton x:Name="ModeSubtract" Content="Subtract" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Take away from the selection (or hold Alt)" Checked="SelMode_Checked"/>
+                <RadioButton x:Name="ModeIntersect" Content="Intersect" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Keep only the overlap (or hold Shift+Alt)" Checked="SelMode_Checked"/>
+                <StackPanel x:Name="WandOptions" Orientation="Horizontal" Visibility="Collapsed">
+                    <TextBlock Text="Tolerance" Style="{StaticResource OptLabel}"/>
+                    <Slider x:Name="ToleranceSlider" Style="{StaticResource OptSlider}" Minimum="0" Maximum="255" Value="32"/>
+                    <TextBlock x:Name="ToleranceText" Style="{StaticResource OptValue}" Text="32"/>
+                    <CheckBox x:Name="ContiguousBox" Content="Connected only" IsChecked="True" VerticalAlignment="Center" Margin="14,0,0,0" Focusable="False"/>
+                    <CheckBox x:Name="MergedBox" Content="All layers" VerticalAlignment="Center" Margin="14,0,0,0" Focusable="False"/>
+                </StackPanel>
+                <TextBlock x:Name="SelectHint" Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="18,0,14,0"/>
+            </WrapPanel>
+            <WrapPanel x:Name="BrushOptions" Orientation="Horizontal" MinHeight="44" Margin="0,2,0,2">
                 <TextBlock x:Name="ToolName" Text="Brush" FontWeight="SemiBold" VerticalAlignment="Center" Margin="14,0,4,0" Width="78"/>
                 <TextBlock Text="Size" Style="{StaticResource OptLabel}"/>
                 <Slider x:Name="SizeSlider" Style="{StaticResource OptSlider}" Minimum="0" Maximum="1" Width="130"/>
@@ -194,6 +231,7 @@
                 <CheckBox x:Name="PressureSizeBox" Content="Pressure → size" VerticalAlignment="Center" Margin="14,0,0,0" Focusable="False" IsChecked="True"/>
                 <CheckBox x:Name="PressureFlowBox" Content="Pressure → flow" VerticalAlignment="Center" Margin="14,0,14,0" Focusable="False"/>
             </WrapPanel>
+            </Grid>
         </Border>
 
         <Grid Grid.Row="2">
@@ -211,6 +249,12 @@
                     <RadioButton x:Name="PickTool" Style="{StaticResource ToolButton}" Content="&#xEF3C;" ToolTip="Pick colour (I) — or hold Alt, or right-click" Checked="Tool_Checked"/>
                     <RadioButton x:Name="HandTool" Style="{StaticResource ToolButton}" Content="&#xE7C9;" ToolTip="Hand: move the view (H) — or hold Space, or middle mouse" Checked="Tool_Checked"/>
                     <RadioButton x:Name="RotateTool" Style="{StaticResource ToolButton}" Content="&#xE7AD;" ToolTip="Rotate the view — or hold R, or Shift+wheel" Checked="Tool_Checked"/>
+                    <Border Height="1" Background="{StaticResource BorderBrush}" Margin="4,4,4,10"/>
+                    <RadioButton x:Name="RectSelTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="⬚" ToolTip="Rectangle selection (M) — Shift while dragging: square" Checked="Tool_Checked"/>
+                    <RadioButton x:Name="EllipseSelTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="◌" ToolTip="Ellipse selection (M again) — Shift while dragging: circle" Checked="Tool_Checked"/>
+                    <RadioButton x:Name="LassoTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="➰" ToolTip="Lasso: draw around something (L)" Checked="Tool_Checked"/>
+                    <RadioButton x:Name="PolyLassoTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="⬠" ToolTip="Polygon lasso: click corners, click the first one or press Enter to close (L again)" Checked="Tool_Checked"/>
+                    <RadioButton x:Name="WandTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="✦" ToolTip="Magic wand: select similar colours (W)" Checked="Tool_Checked"/>
                 </StackPanel>
             </Border>
 

@@ -1,0 +1,134 @@
+namespace BadPix.Core;
+
+/// <summary>An image cut out of the document (copy / cut): BGRA8 straight alpha, with where it came from.</summary>
+public sealed record ClipImage(int X, int Y, int Width, int Height, byte[] Bgra);
+
+/// <summary>
+/// Pixel edits that use the selection: delete, fill, copy/cut, paste. They work on what brushes paint on (the active
+/// layer's pixels, or its mask while the mask is being edited) and return undoable steps. CPU, tested.
+/// </summary>
+public static class PixelOps
+{
+    /// <summary>The tile set brushes paint on right now, or null when that's a group's pixels (it has none).</summary>
+    private static TileSet? Target(Document doc) =>
+        doc.EditMask ? doc.ActiveLayer.Mask!.Tiles : doc.ActiveLayer.IsGroup ? null : doc.ActiveLayer.Tiles;
+
+    /// <summary>
+    /// Clears the selected pixels (made transparent; on a mask: hidden, i.e. black). Needs a selection: deleting
+    /// "everything" by accident is too easy.
+    /// </summary>
+    public static HistoryStep? DeleteSelected(Document doc) =>
+        doc.Selection == null ? null : Edit(doc, "Delete", (px, sel, mask, lockAlpha) =>
+        {
+            for (int i = 0; i < sel.Length; i++)
+            {
+                if (sel[i] == 0) continue;
+                float k = 1 - sel[i] / 255f;
+                if (mask) for (int c = 0; c < 3; c++) px[i * 4 + c] = BrushMath.ToByte(px[i * 4 + c] / 255f * k);
+                else if (!lockAlpha) px[i * 4 + 3] = BrushMath.ToByte(px[i * 4 + 3] / 255f * k);
+            }
+        });
+
+    /// <summary>Fills the selection (or everything, without one) with a colour; on a mask, with its grey.</summary>
+    public static HistoryStep? Fill(Document doc, (byte R, byte G, byte B) color) =>
+        Edit(doc, "Fill", (px, sel, mask, lockAlpha) =>
+        {
+            byte grey = (byte)Math.Round(0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B);
+            var (cr, cg, cb) = mask ? (grey / 255f, grey / 255f, grey / 255f) : (color.R / 255f, color.G / 255f, color.B / 255f);
+            for (int i = 0; i < sel.Length; i++)
+            {
+                if (sel[i] == 0) continue;
+                int o = i * 4;
+                var (r, g, b, a) = BrushMath.Merge(px[o + 2] / 255f, px[o + 1] / 255f, px[o] / 255f, px[o + 3] / 255f, sel[i] / 255f,
+                    BrushMode.Paint, cr, cg, cb, !mask && lockAlpha);
+                px[o] = BrushMath.ToByte(b); px[o + 1] = BrushMath.ToByte(g); px[o + 2] = BrushMath.ToByte(r); px[o + 3] = BrushMath.ToByte(a);
+            }
+        });
+
+    private static HistoryStep? Edit(Document doc, string label, Action<byte[], byte[], bool, bool> change)
+    {
+        var target = Target(doc);
+        var layer = doc.ActiveLayer;
+        if (target == null || layer.LockPixels) return null;
+        bool mask = doc.EditMask;
+        var changes = new List<TileChange>();
+        var full = new byte[Tile.Size * Tile.Size];
+        for (int ty = 0; ty < doc.TilesY; ty++)
+        for (int tx = 0; tx < doc.TilesX; tx++)
+        {
+            var k = new TileKey(tx, ty);
+            byte[] sel;
+            if (doc.Selection is { } s) { if (s.Get(k) == null) continue; sel = s.Values(k); }
+            else sel = CanvasPart(doc, k, full);
+            var old = target.Get(k);
+            var px = new byte[Tile.ByteCount];
+            if (old != null) old.Pixels.CopyTo(px);
+            else if (target.WhiteByDefault) px.AsSpan().Fill(255);
+            change(px, sel, mask, layer.LockAlpha);
+            target.Set(k, TileData.Wrap(px));
+            var now = target.Get(k);
+            if (now != old) changes.Add(new TileChange(layer, k, old, now, mask));
+        }
+        return changes.Count == 0 ? null : new HistoryStep(label, changes);
+    }
+
+    /// <summary>255 for the part of a tile inside the canvas, 0 outside (edge tiles stick out).</summary>
+    private static byte[] CanvasPart(Document doc, TileKey k, byte[] buffer)
+    {
+        Array.Clear(buffer);
+        int w = Math.Min(Tile.Size, doc.Width - k.X * Tile.Size), h = Math.Min(Tile.Size, doc.Height - k.Y * Tile.Size);
+        for (int y = 0; y < h; y++) buffer.AsSpan(y * Tile.Size, w).Fill(255);
+        return buffer;
+    }
+
+    /// <summary>
+    /// Copies the selected part (or everything) of a layer, or of the visible image when <paramref name="merged"/> is given
+    /// (BGRA8 of the whole canvas). Partly selected pixels come out partly transparent. Null when nothing is there.
+    /// </summary>
+    public static ClipImage? Copy(Document doc, byte[]? merged = null)
+    {
+        var bounds = doc.Selection?.Bounds() ?? (0, 0, doc.Width - 1, doc.Height - 1);
+        var (x0, y0, x1, y1) = bounds;
+        int w = x1 - x0 + 1, h = y1 - y0 + 1;
+        var layer = doc.ActiveLayer;
+        if (merged == null && layer.IsGroup) return null;
+        var dst = new byte[w * h * 4];
+        bool any = false;
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            int dx = x0 + x, dy = y0 + y;
+            byte s = doc.Selection?.ValueAt(dx, dy) ?? 255;
+            if (s == 0) continue;
+            (byte B, byte G, byte R, byte A) p;
+            if (merged != null) { int i = (dy * doc.Width + dx) * 4; p = (merged[i], merged[i + 1], merged[i + 2], merged[i + 3]); }
+            else p = Document.PixelOf(layer, dx, dy);
+            int o = (y * w + x) * 4;
+            dst[o] = p.B; dst[o + 1] = p.G; dst[o + 2] = p.R; dst[o + 3] = (byte)((p.A * s + 127) / 255);
+            any |= dst[o + 3] != 0;
+        }
+        return any ? new ClipImage(x0, y0, w, h, dst) : null;
+    }
+
+    /// <summary>
+    /// A new layer holding an image placed at (x, y), clipped to the canvas, above the active layer. Used by paste
+    /// (in place for BadPIX copies; centred for images from other programs).
+    /// </summary>
+    public static HistoryStep PasteAsLayer(Document doc, ClipImage img, string name = "Pasted")
+    {
+        var full = new byte[doc.CheckedBufferSize()];
+        for (int y = 0; y < img.Height; y++)
+        {
+            int dy = img.Y + y;
+            if (dy < 0 || dy >= doc.Height) continue;
+            for (int x = 0; x < img.Width; x++)
+            {
+                int dx = img.X + x;
+                if (dx < 0 || dx >= doc.Width) continue;
+                Array.Copy(img.Bgra, (y * img.Width + x) * 4, full, (dy * doc.Width + dx) * 4, 4);
+            }
+        }
+        var step = LayerOps.AddFromPixels(doc, name, full);
+        return step;
+    }
+}

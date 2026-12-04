@@ -129,17 +129,19 @@ cbuffer MergeConstants : register(b0)
     uint   MergeMaskSlice; // the tile's index in the full-grid stroke mask
     uint   MergeMode;
     uint   MergeLockAlpha;
-    uint   MergePad;
+    uint   MergeUseSel;    // 1 = the stroke is clipped by the selection
 };
 
 Texture2D<float4>      OldTile  : register(t0);
 Texture2DArray<float>  MaskIn   : register(t1);
+Texture2DArray<float>  SelIn    : register(t2);
 
 float4 PSMerge(VSOut i) : SV_Target
 {
     int2 p = (int2)i.pos.xy;
     float4 dst = OldTile.Load(int3(p, 0));
     float sa = MaskIn.Load(int4(p, MergeMaskSlice, 0)) * MergeColor.a;
+    if (MergeUseSel != 0) sa *= SelIn.Load(int4(p, MergeMaskSlice, 0));
     return Merge(dst, sa, MergeMode, MergeColor.rgb, MergeLockAlpha != 0);
 }
 
@@ -176,7 +178,8 @@ cbuffer CompositeConstants : register(b0)
     uint   COpCount;
     uint   CStrokeMode;     // 0 paint, 1 erase
     float  CStrokeOpacity;
-    uint2  CPad;
+    uint   CUseSel;         // 1 = the live stroke is clipped by the selection
+    uint   CPad;
     float4 CStrokeColor;
 };
 
@@ -192,7 +195,15 @@ Texture2DArray<float4> Page4 : register(t8);
 Texture2DArray<float4> Page5 : register(t9);
 Texture2DArray<float4> Page6 : register(t10);
 Texture2DArray<float4> Page7 : register(t11);
+Texture2DArray<float>  CSel  : register(t12);
 RWTexture2DArray<unorm float4> CompositeOut : register(u0);
+
+float StrokeAlpha(uint tile, int2 local)
+{
+    float a = CMask.Load(int4(local, tile, 0)) * CStrokeOpacity;
+    if (CUseSel != 0) a *= CSel.Load(int4(local, tile, 0));
+    return a;
+}
 
 float4 LoadSlot(uint slot, int2 p)
 {
@@ -226,7 +237,7 @@ float MaskValue(Op op, uint tile, int2 local)
     uint slot = Indirect[op.MaskInd + tile];
     float v = slot != 0 ? LoadSlot(slot - 1, local).r : 1;
     if ((op.Flags & 8) != 0)   // the live stroke paints into this mask (always "paint", in grey)
-        v = Merge(float4(v, v, v, 1), CMask.Load(int4(local, tile, 0)) * CStrokeOpacity, 0, CStrokeColor.rgb, false).r;
+        v = Merge(float4(v, v, v, 1), StrokeAlpha(tile, local), 0, CStrokeColor.rgb, false).r;
     return v;
 }
 
@@ -249,7 +260,7 @@ void CSComposite(uint3 id : SV_DispatchThreadID)
                 uint slot = Indirect[op.Ind + tile];
                 float4 c = slot != 0 ? LoadSlot(slot - 1, local) : float4(0, 0, 0, 0);
                 if ((op.Flags & 4) != 0)
-                    c = Merge(c, CMask.Load(int4(local, tile, 0)) * CStrokeOpacity, CStrokeMode, CStrokeColor.rgb, (op.Flags & 1) != 0);
+                    c = Merge(c, StrokeAlpha(tile, local), CStrokeMode, CStrokeColor.rgb, (op.Flags & 1) != 0);
                 if (c.a > 0) acc = Over(acc, c, op.Blend, op.Opacity * MaskValue(op, tile, local));
             }
             else if (op.Kind == OP_BEGIN)
@@ -281,12 +292,15 @@ cbuffer DisplayConstants : register(b0)
     int    DocW;
     int    DocH;
     uint   Nearest;       // 1 = crisp pixels (high zoom)
-    uint3  DispPad;
+    uint   HasSel;        // 1 = draw marching ants along the selection edge
+    uint   AntPhase;      // animates the ants
+    uint   DispPad;
     float4 Cursor;        // x, y (window pixels), radius (window pixels), visible
     float4 Workspace;     // colour around the canvas
 };
 
 Texture2DArray<float4> Composite : register(t0);
+Texture2DArray<float>  Sel       : register(t1);
 SamplerState           Trilinear : register(s0);
 
 uint SliceOf(int2 p) { return ((uint)p.y / TILE) * TilesX + (uint)p.x / TILE; }
@@ -299,11 +313,24 @@ float4 Texel(int2 p)
     return float4(c.rgb * c.a, c.a);
 }
 
+float2 ToDoc(float2 s)
+{
+    return float2(s.x * ScreenToDocA.x + s.y * ScreenToDocA.z + ScreenToDocB.x,
+                  s.x * ScreenToDocA.y + s.y * ScreenToDocA.w + ScreenToDocB.y);
+}
+
+// Is the document point inside the selection (more than half selected)?
+bool Selected(float2 doc)
+{
+    if (doc.x < 0 || doc.y < 0 || doc.x >= DocW || doc.y >= DocH) return false;
+    int2 p = (int2)floor(doc);
+    return Sel.Load(int4(p % TILE, SliceOf(p), 0)) >= 0.5;
+}
+
 float4 PSDisplay(VSOut i) : SV_Target
 {
     float2 s = i.pos.xy;
-    float2 doc = float2(s.x * ScreenToDocA.x + s.y * ScreenToDocA.z + ScreenToDocB.x,
-                        s.x * ScreenToDocA.y + s.y * ScreenToDocA.w + ScreenToDocB.y);
+    float2 doc = ToDoc(s);
     float3 rgb = Workspace.rgb;
 
     if (doc.x >= 0 && doc.y >= 0 && doc.x < DocW && doc.y < DocH)
@@ -336,6 +363,17 @@ float4 PSDisplay(VSOut i) : SV_Target
         rgb = pm.rgb + checker * (1 - pm.a);
     }
 
+    // Marching ants: where this screen pixel and its right or lower neighbour fall on different sides of the edge.
+    if (HasSel != 0)
+    {
+        bool here = Selected(doc);
+        if (here != Selected(ToDoc(s + float2(1, 0))) || here != Selected(ToDoc(s + float2(0, 1))))
+        {
+            uint dash = ((uint)(s.x + s.y) / 4 + AntPhase) & 1;
+            rgb = dash ? float3(0, 0, 0) : float3(1, 1, 1);
+        }
+    }
+
     // Brush outline: a dark ring with a light ring inside, visible on any colour.
     if (Cursor.w > 0)
     {
@@ -346,4 +384,28 @@ float4 PSDisplay(VSOut i) : SV_Target
         rgb = lerp(rgb, float3(1, 1, 1), light * 0.7);
     }
     return float4(rgb, 1);
+}
+
+// ---------------------------------------------------------------- overlay lines (shapes being drawn, lasso path)
+
+cbuffer LineConstants : register(b0)
+{
+    float2 LViewSize;
+    uint   LPhase;
+    uint   LPad;
+};
+
+struct LineOut { float4 pos : SV_Position; };
+
+LineOut VSLine(float2 p : POSITION)
+{
+    LineOut o;
+    o.pos = float4(p.x / LViewSize.x * 2 - 1, 1 - p.y / LViewSize.y * 2, 0, 1);
+    return o;
+}
+
+float4 PSLine(LineOut i) : SV_Target
+{
+    uint dash = ((uint)(i.pos.x + i.pos.y) / 4 + LPhase) & 1;
+    return dash ? float4(0, 0, 0, 1) : float4(1, 1, 1, 1);
 }

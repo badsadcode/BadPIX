@@ -184,22 +184,45 @@ public static class LayerOps
         var before = doc.CaptureStack();
         var flat = new Layer("Flattened");
         Document.LayerFromBgra(flat.Tiles, doc.Width, doc.Height, compositeBgra);
-        doc.RestoreStack(new LayerStackState([flat], [LayerState.Of(flat)], flat.Id, false));
+        doc.RestoreStack(new LayerStackState([flat], [LayerState.Of(flat)], flat.Id, false, doc.Selection));
         return new HistoryStep("Flatten image", stackBefore: before, stackAfter: doc.CaptureStack());
     }
 
     // ------------------------------------------------------------------ masks
 
-    /// <summary>Adds a mask that shows everything (white) to the active layer or group, and starts editing it.</summary>
+    /// <summary>
+    /// Adds a mask to the active layer or group and starts editing it. With a selection, the mask shows exactly the
+    /// selection (and hides the rest); without one it shows everything.
+    /// </summary>
     public static HistoryStep? AddMask(Document doc)
     {
         var a = doc.ActiveLayer;
         if (a.Mask != null) return null;
         var before = doc.CaptureStack();
-        a.Mask = new LayerMask();
+        var mask = new LayerMask();
+        if (doc.Selection is { } sel)
+            for (int ty = 0; ty < doc.TilesY; ty++)
+            for (int tx = 0; tx < doc.TilesX; tx++)
+            {
+                var k = new TileKey(tx, ty);
+                var v = sel.Values(k);
+                var px = new byte[Tile.ByteCount];
+                for (int i = 0; i < v.Length; i++) { px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v[i]; px[i * 4 + 3] = 255; }
+                mask.Tiles.Set(k, TileData.Wrap(px));
+            }
+        a.Mask = mask;
         a.MaskEnabled = true;
         doc.EditMask = true;
-        return new HistoryStep("Add mask", stackBefore: before, stackAfter: doc.CaptureStack());
+        return new HistoryStep(doc.Selection != null ? "Mask from selection" : "Add mask", stackBefore: before, stackAfter: doc.CaptureStack());
+    }
+
+    /// <summary>Replaces the selection (null = select nothing) as an undoable step.</summary>
+    public static HistoryStep? Select(Document doc, Selection? selection, string label)
+    {
+        if (selection == doc.Selection) return null;
+        var before = doc.CaptureStack();
+        doc.Selection = selection;
+        return new HistoryStep(label, stackBefore: before, stackAfter: doc.CaptureStack());
     }
 
     public static HistoryStep? DeleteMask(Document doc)

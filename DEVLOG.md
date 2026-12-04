@@ -54,3 +54,14 @@ format 1). GPU compositor rewritten to run the layer tree as an op list; checked
 interrupted (Tom was using the computer), so masks are covered by the automated tests only for now.
 **Blooper:** two new panel buttons silently didn't appear: the icon characters in the source were stored as raw glyphs,
 so a text replacement looking for `` found nothing.
+
+## #7 · 2026-12-04 · "Marching ants"
+
+**Built:** selections: rectangle, ellipse, lasso, polygon lasso, magic wand; add/subtract/intersect; select all, invert,
+feather, grow, shrink; painting clipped to the selection on the GPU (checked against the CPU reference); delete, fill,
+cut/copy/paste (PNG with transparency, other apps' images too), mask from selection; animated marching ants.
+72 tests.
+**Checked by hand:** rectangle, ellipse, add mode, marching ants, a brush stroke staying inside an ellipse, magic wand on
+a stroke, Delete.
+**Bloopers:** the new tool icons came out as empty boxes (the icon font has no ⬚ ◌ ➰ ⬠ ✦), and "the stroke was
+painted at 90 % opacity" fooled a test expectation for the second time this week.

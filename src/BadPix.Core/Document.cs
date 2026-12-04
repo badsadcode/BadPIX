@@ -96,8 +96,11 @@ public sealed class Document
 
     // ------------------------------------------------------------------ structure (used by LayerOps and undo)
 
+    /// <summary>What is selected (null = nothing: tools then work on the whole canvas).</summary>
+    public Selection? Selection { get; set; }
+
     public LayerStackState CaptureStack() =>
-        new(_layers.ToList(), AllLayers().Select(LayerState.Of).ToList(), ActiveLayer.Id, EditMask);
+        new(_layers.ToList(), AllLayers().Select(LayerState.Of).ToList(), ActiveLayer.Id, EditMask, Selection);
 
     public void RestoreStack(LayerStackState s)
     {
@@ -106,6 +109,7 @@ public sealed class Document
         foreach (var ls in s.Nodes) ls.ApplyTo(ls.Layer);
         _active = AllLayers().FirstOrDefault(l => l.Id == s.ActiveId) ?? _layers.LastOrDefault();
         _editMask = s.EditMask;
+        Selection = s.Selection;
         ActiveLayerChanged?.Invoke();
     }
 

@@ -10,6 +10,7 @@ using BadPix.Core;
 using BadPix.Gpu;
 using BadPix.Imaging;
 using Microsoft.Win32;
+using SelectionMode = BadPix.Core.SelectionMode;
 
 namespace BadPix.App;
 
@@ -42,6 +43,7 @@ public partial class MainWindow : Window
         Picker.SetColor(Color.FromRgb(20, 18, 24), raise: false);
         SyncOptionsFromBrush();
         WireOptions();
+        WireSelectionOptions();
 
         Picker.ColorChanged += c => _canvas.Brush = _canvas.Brush with { Color = (c.R, c.G, c.B) };
         _canvas.ColorPicked += c => Picker.SetColor(Color.FromRgb(c.R, c.G, c.B));
@@ -142,15 +144,52 @@ public partial class MainWindow : Window
     private void Tool_Checked(object sender, RoutedEventArgs e)
     {
         if (_canvas == null) return;
-        _canvas.Tool = sender == EraserTool ? CanvasTool.Eraser : sender == PickTool ? CanvasTool.Eyedropper
-            : sender == HandTool ? CanvasTool.Hand : sender == RotateTool ? CanvasTool.Rotate : CanvasTool.Brush;
-        ToolName.Text = _canvas.Tool switch
+        _canvas.CancelSelectionDrag();
+        (CanvasTool tool, string name) = sender switch
         {
-            CanvasTool.Eraser => "Eraser", CanvasTool.Eyedropper => "Pick colour", CanvasTool.Hand => "Hand", CanvasTool.Rotate => "Rotate view",
-            _ => "Brush",
+            _ when sender == EraserTool => (CanvasTool.Eraser, "Eraser"),
+            _ when sender == PickTool => (CanvasTool.Eyedropper, "Pick colour"),
+            _ when sender == HandTool => (CanvasTool.Hand, "Hand"),
+            _ when sender == RotateTool => (CanvasTool.Rotate, "Rotate view"),
+            _ when sender == RectSelTool => (CanvasTool.SelectRect, "Rectangle"),
+            _ when sender == EllipseSelTool => (CanvasTool.SelectEllipse, "Ellipse"),
+            _ when sender == LassoTool => (CanvasTool.Lasso, "Lasso"),
+            _ when sender == PolyLassoTool => (CanvasTool.PolygonLasso, "Polygon lasso"),
+            _ when sender == WandTool => (CanvasTool.MagicWand, "Magic wand"),
+            _ => (CanvasTool.Brush, "Brush"),
+        };
+        _canvas.Tool = tool;
+        ToolName.Text = name;
+        SelectToolName.Text = name;
+        bool selecting = tool is CanvasTool.SelectRect or CanvasTool.SelectEllipse or CanvasTool.Lasso or CanvasTool.PolygonLasso or CanvasTool.MagicWand;
+        SelectOptions.Visibility = selecting ? Visibility.Visible : Visibility.Collapsed;
+        BrushOptions.Visibility = selecting ? Visibility.Collapsed : Visibility.Visible;
+        WandOptions.Visibility = tool == CanvasTool.MagicWand ? Visibility.Visible : Visibility.Collapsed;
+        SelectHint.Text = tool switch
+        {
+            CanvasTool.PolygonLasso => "Click corners · click the first one or Enter to close · Backspace: undo a point · Esc: cancel",
+            CanvasTool.MagicWand => "Click a colour · Shift adds, Alt subtracts",
+            _ => "Shift adds, Alt subtracts, Shift+Alt intersects · a click without dragging deselects",
         };
         _host.Invalidate();
     }
+
+    private void SelMode_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_canvas == null) return;
+        _canvas.DefaultSelectionMode = sender == ModeAdd ? SelectionMode.Add : sender == ModeSubtract ? SelectionMode.Subtract
+            : sender == ModeIntersect ? SelectionMode.Intersect : SelectionMode.Replace;
+    }
+
+    private void WireSelectionOptions()
+    {
+        ToleranceSlider.ValueChanged += (_, e) => { _canvas.WandTolerance = (int)e.NewValue; ToleranceText.Text = $"{(int)e.NewValue}"; };
+        ContiguousBox.Click += (_, _) => _canvas.WandContiguous = ContiguousBox.IsChecked == true;
+        MergedBox.Click += (_, _) => _canvas.WandSampleMerged = MergedBox.IsChecked == true;
+    }
+
+    /// <summary>Pressing a tool's key again switches between its variants (M: rectangle/ellipse, L: lasso/polygon).</summary>
+    private void CycleTool(RadioButton a, RadioButton b) => SelectTool(a.IsChecked == true ? b : a);
 
     private void SelectTool(RadioButton b) => b.IsChecked = true;
 
@@ -166,7 +205,13 @@ public partial class MainWindow : Window
         // Held keys: temporary tools.
         if (key == Key.Space && !ctrl) { if (!e.IsRepeat) _canvas.TemporaryTool = CanvasTool.Hand; e.Handled = true; return; }
         if (key == Key.R && !ctrl) { if (!e.IsRepeat) _canvas.TemporaryTool = CanvasTool.Rotate; e.Handled = true; return; }
-        if (key is Key.LeftAlt or Key.RightAlt) { if (!e.IsRepeat) _canvas.TemporaryTool = CanvasTool.Eyedropper; e.Handled = true; return; }
+        if (key is Key.LeftAlt or Key.RightAlt)
+        {
+            // Alt picks colours while painting; with a selection tool it means "subtract", so leave the tool alone.
+            if (!e.IsRepeat && _canvas.Tool is CanvasTool.Brush or CanvasTool.Eraser) _canvas.TemporaryTool = CanvasTool.Eyedropper;
+            e.Handled = true;
+            return;
+        }
 
         e.Handled = true;
         switch (key)
@@ -191,11 +236,26 @@ public partial class MainWindow : Window
             case Key.D1 or Key.NumPad1 when ctrl: _canvas.ActualPixels(); break;
             case Key.OemPlus or Key.Add when ctrl: _canvas.ZoomBy(1.25); break;
             case Key.OemMinus or Key.Subtract when ctrl: _canvas.ZoomBy(0.8); break;
+            case Key.A when ctrl: Run(LayerOps.Select(_canvas.Document, Selection.All(_canvas.Document.Width, _canvas.Document.Height), "Select all")); break;
+            case Key.D when ctrl: Run(LayerOps.Select(_canvas.Document, null, "Deselect")); break;
+            case Key.I when ctrl && shift: SelectInvert_Click(this, e); break;
+            case Key.F6 when shift: Feather_Click(this, e); break;
+            case Key.C when ctrl && shift: CopyMerged_Click(this, e); break;
+            case Key.C when ctrl: Copy_Click(this, e); break;
+            case Key.X when ctrl: Cut_Click(this, e); break;
+            case Key.V when ctrl: Paste_Click(this, e); break;
+            case Key.Delete: DeleteSel_Click(this, e); break;
+            case Key.Back when alt: Fill_Click(this, e); break;
+            case Key.Back when _canvas.PolygonInProgress: _canvas.UndoPolygonPoint(); break;
+            case Key.Enter when _canvas.PolygonInProgress: _canvas.FinishPolygon(); break;
+            case Key.M when shift: _canvas.ToggleMirror(); break;
+            case Key.M: CycleTool(RectSelTool, EllipseSelTool); break;
+            case Key.L: CycleTool(LassoTool, PolyLassoTool); break;
+            case Key.W: SelectTool(WandTool); break;
             case Key.B: SelectTool(BrushTool); break;
             case Key.E: SelectTool(EraserTool); break;
             case Key.I: SelectTool(PickTool); break;
             case Key.H: SelectTool(HandTool); break;
-            case Key.M: _canvas.ToggleMirror(); break;
             case Key.D4 or Key.NumPad4: _canvas.RotateBy(-15); break;
             case Key.D6 or Key.NumPad6: _canvas.RotateBy(15); break;
             case Key.D5 or Key.NumPad5: _canvas.ResetRotation(); break;
@@ -203,7 +263,7 @@ public partial class MainWindow : Window
             case Key.OemCloseBrackets when shift: Option(b => b with { Hardness = Math.Min(1, b.Hardness + 0.1f) }); break;
             case Key.OemOpenBrackets: Option(b => b with { Size = Math.Max(SizeMin, MathF.Round(b.Size / 1.15f, 1)) }); break;
             case Key.OemCloseBrackets: Option(b => b with { Size = Math.Min(SizeMax, MathF.Round(b.Size * 1.15f + 0.5f, 1)) }); break;
-            case Key.Escape: _canvas.CancelStroke(); break;
+            case Key.Escape: _canvas.CancelStroke(); _canvas.CancelSelectionDrag(); break;
             default: e.Handled = false; break;
         }
     }
@@ -327,6 +387,12 @@ public partial class MainWindow : Window
     private void LayerSelectDown_Click(object sender, RoutedEventArgs e) => _canvas.SelectRelative(-1);
 
     private void ShowNotice(string text) => StatusMessage.Text = text;
+
+    /// <summary>Applies an edit; when nothing happened, says why (if given).</summary>
+    private void Run(HistoryStep? step, string? whyNot = null)
+    {
+        if (!_canvas.Apply(step) && whyNot != null) ShowNotice(whyNot);
+    }
     private void Undo_Click(object sender, RoutedEventArgs e) => _canvas.Undo();
     private void Redo_Click(object sender, RoutedEventArgs e) => _canvas.Redo();
     private void Fit_Click(object sender, RoutedEventArgs e) => _canvas.Fit();
@@ -358,10 +424,13 @@ public partial class MainWindow : Window
         "H  hand          hold Space  move the view        hold R  rotate the view\n" +
         "[  ]  brush size        Shift+[  ]  hardness        Esc  cancel the stroke\n" +
         "Wheel  zoom at cursor        Shift+wheel  rotate        middle mouse  move the view\n" +
-        "Ctrl+0  fit        Ctrl+1  100 %        4 / 6  rotate 15°        5  reset rotation        M  mirror view\n" +
+        "Ctrl+0  fit        Ctrl+1  100 %        4 / 6  rotate 15°        5  reset rotation        Shift+M  mirror view\n" +
         "Ctrl+Z  undo        Ctrl+Shift+Z / Ctrl+Y  redo\n" +
         "Ctrl+Shift+N  new layer        Ctrl+J  duplicate layer        Ctrl+E  merge down\n" +
         "Ctrl+[  ]  move layer        Alt+[  ]  select layer below / above\n" +
+        "M  rectangle / ellipse selection        L  lasso / polygon lasso        W  magic wand        Shift adds, Alt subtracts\n" +
+        "Ctrl+A  select all        Ctrl+D  deselect        Ctrl+Shift+I  invert        Shift+F6  feather        Del  delete        Alt+Backspace  fill\n" +
+        "Ctrl+X / C / V  cut / copy / paste as new layer        Ctrl+Shift+C  copy merged\n" +
         "Ctrl+N  new        Ctrl+O  open        Ctrl+S  save        Ctrl+Shift+S  save as        Ctrl+Shift+E  export",
         "Keyboard shortcuts", MessageBoxButton.OK, MessageBoxImage.None);
 

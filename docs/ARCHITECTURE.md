@@ -508,3 +508,18 @@ group and live mask strokes.
 Known limits: masks are stored as BGRA tiles (R=G=B) rather than 8-bit, 4× the memory (simple: same pool, brush and
 file code); dragging layers between groups is by Ctrl+[ ] and the buttons, not drag-and-drop yet; folding a group is
 saved but not undoable (view state).
+
+## Implementation status (increment 3a: selections, 2026-12-04)
+
+Selections are immutable 8-bit coverage maps on the shared tile machinery (BGRA tiles, B = G = R = A = value, so a
+missing tile means "not selected"); every change makes a new `Selection`, and it lives in the undoable document state
+next to the layer tree. Shapes go through one polygon rasteriser (4 sub-rows per pixel, exact horizontal coverage,
+even-odd fill); the magic wand is a scanline flood fill (or a global match) on the active layer or the visible image;
+feather is three box blurs (≈ Gaussian), grow/shrink are O(n) sliding max/min. On the GPU the selection is a full-grid
+R8 texture: it multiplies the live stroke (composite pass) and the stroke merge, and the display pass draws animated
+marching ants where neighbouring screen pixels fall on different sides of the 50 % edge. In-progress shapes are dashed
+line lists. Delete / fill / copy / paste work on the brush target (pixels or mask); the clipboard carries PNG (keeps
+transparency) plus a plain bitmap, and BadPIX's own copies paste back in place.
+
+Known limits: no quick-mask painting mode yet; feather/grow/shrink work on the whole canvas on the CPU (fine to 4K,
+slower at 8K); M (rectangle selection) replaced M for mirror view, which is now Shift+M.

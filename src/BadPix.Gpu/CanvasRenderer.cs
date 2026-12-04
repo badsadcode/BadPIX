@@ -18,6 +18,10 @@ public sealed class CanvasRenderer : IDisposable
     internal ID3D11VertexShader FullScreen { get; }
     internal ID3D11PixelShader MergeShader { get; }
     internal ID3D11PixelShader DisplayShader { get; }
+    internal ID3D11VertexShader LineVs { get; }
+    internal ID3D11PixelShader LinePs { get; }
+    internal ID3D11InputLayout LineLayout { get; }
+    internal ID3D11Buffer LineConstants { get; }
     internal ID3D11SamplerState Trilinear { get; }
     internal ID3D11Buffer DabConstants { get; }
     internal ID3D11Buffer MergeConstants { get; }
@@ -34,6 +38,11 @@ public sealed class CanvasRenderer : IDisposable
         FullScreen = d.CreateVertexShader(Compile(src, "VSFull", "vs_5_0"));
         MergeShader = d.CreatePixelShader(Compile(src, "PSMerge", "ps_5_0"));
         DisplayShader = d.CreatePixelShader(Compile(src, "PSDisplay", "ps_5_0"));
+        var lineVs = Compile(src, "VSLine", "vs_5_0").ToArray();
+        LineVs = d.CreateVertexShader(lineVs);
+        LinePs = d.CreatePixelShader(Compile(src, "PSLine", "ps_5_0"));
+        LineLayout = d.CreateInputLayout([new InputElementDescription("POSITION", 0, Vortice.DXGI.Format.R32G32_Float, 0, 0)], lineVs);
+        LineConstants = d.CreateBuffer(new BufferDescription(16, BindFlags.ConstantBuffer));
         Trilinear = d.CreateSamplerState(SamplerDescription.LinearClamp);
         DabConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<DabCB>(), BindFlags.ConstantBuffer));
         MergeConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<MergeCB>(), BindFlags.ConstantBuffer));
@@ -56,6 +65,7 @@ public sealed class CanvasRenderer : IDisposable
     public void Dispose()
     {
         DabShader.Dispose(); CompositeShader.Dispose(); CompositeConstants.Dispose(); FullScreen.Dispose(); MergeShader.Dispose(); DisplayShader.Dispose();
+        LineVs.Dispose(); LinePs.Dispose(); LineLayout.Dispose(); LineConstants.Dispose();
         Trilinear.Dispose(); DabConstants.Dispose(); MergeConstants.Dispose(); DisplayConstants.Dispose();
     }
 }
@@ -74,14 +84,14 @@ internal struct DabCB
 internal struct MergeCB
 {
     public float R, G, B, Opacity;
-    public uint MaskSlice, Mode, LockAlpha, Pad;
+    public uint MaskSlice, Mode, LockAlpha, UseSel;
 }
 
 [StructLayout(LayoutKind.Sequential)]
 internal struct CompositeCB
 {
     public uint TilesX; public int DocW, DocH; public uint OpCount;
-    public uint StrokeMode; public float StrokeOpacity; public uint Pad0, Pad1;
+    public uint StrokeMode; public float StrokeOpacity; public uint UseSel, Pad1;
     public float StrokeR, StrokeG, StrokeB, StrokeA;
 }
 
@@ -100,7 +110,7 @@ internal struct DisplayCB
     public float M11, M12, M21, M22;
     public float M31, M32, Zoom, Lod;
     public uint TilesX, TilesY; public int DocW, DocH;
-    public uint Nearest, Pad0, Pad1, Pad2;
+    public uint Nearest, HasSel, AntPhase, Pad2;
     public float CursorX, CursorY, CursorRadius, CursorVisible;
     public float WorkR, WorkG, WorkB, WorkA;
 }
