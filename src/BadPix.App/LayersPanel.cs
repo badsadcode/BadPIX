@@ -48,7 +48,7 @@ public sealed class LayersPanel : StackPanel
             Child = new ScrollViewer { MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _rows },
         });
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        var buttons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };   // wraps in a narrow panel instead of cutting buttons off
         buttons.Children.Add(Button("layer.new", "New layer (Ctrl+Shift+N)", () => Run(d => LayerOps.Add(d))));
         buttons.Children.Add(Button("layer.newGroup", "New group (Ctrl+G puts the active layer in a group)", () => Run(LayerOps.AddGroup)));
         buttons.Children.Add(AdjustmentButton());
@@ -117,7 +117,7 @@ public sealed class LayersPanel : StackPanel
         var b = new Button
         {
             Content = new Icons.Icon("layer.newAdjustment", 16),
-            ToolTip = "New adjustment layer", Width = 30, Height = 28, Margin = new Thickness(0, 0, 3, 0), Focusable = false,
+            ToolTip = "New adjustment layer", Width = 29, Height = 28, Margin = new Thickness(0, 0, 2, 2), Focusable = false,
         };
         var menu = new ContextMenu { PlacementTarget = b, Placement = PlacementMode.Top };
         foreach (var a in Adjustment.Defaults)
@@ -356,7 +356,7 @@ public sealed class LayersPanel : StackPanel
         var b = new Button
         {
             Content = new Icons.Icon(icon, 16),
-            ToolTip = tip, Width = 30, Height = 28, Margin = new Thickness(0, 0, 3, 0), Focusable = false,
+            ToolTip = tip, Width = 29, Height = 28, Margin = new Thickness(0, 0, 2, 2), Focusable = false,
         };
         b.Click += (_, _) => click();
         return b;

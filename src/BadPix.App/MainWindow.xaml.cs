@@ -366,7 +366,7 @@ public partial class MainWindow : Window
         bool dirty = doc.History.Revision != _savedRevision;
         Title = $"{(dirty ? "● " : "")}{doc.Title} — BadPIX";   // still used by the taskbar and Alt+Tab
         TitleText.Text = $"{(dirty ? "● " : "")}{doc.Title}";
-        int layerCount = doc.RasterLayers().Count();
+        int layerCount = doc.AllLayers().Count(l => !l.IsGroup);   // pixel and adjustment layers (groups are folders)
         StatusDoc.Text = $"{doc.Width} × {doc.Height} px · 8-bit RGBA · {layerCount} layer{(layerCount == 1 ? "" : "s")}" +
                          (doc.EditMask ? $" · painting the mask of \"{doc.ActiveLayer.Name}\"" : "");
         if (_canvas.Brush.Color is var c) _picker.AddRecent(Color.FromRgb(c.R, c.G, c.B));
