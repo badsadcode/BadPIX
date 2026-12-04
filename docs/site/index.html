@@ -402,6 +402,46 @@
           <div class="blooper"><b>Blooper:</b> to test pen input without bothering Tom, Sage built a robot that fakes pen strokes. The robot missed BadPIX completely, landed on Tom's other monitor, and started copying a few gigabytes of somebody else's files into the BadPIX folder. Nothing was lost, the copy was deleted, and the robot has been retired. Tom's verdict: "Don't worry about that." 🙂</div>
         </div>
       </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#5</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>Layers, and never losing your work</h3>
+          <p>BadPIX learned to stack things. Layers with opacity, thirteen blend modes (multiply, screen, overlay, difference and friends), hiding, renaming, locking, merging. All of it can be undone, and dragging an opacity slider counts as one step, not fifty.</p>
+          <p>Your work can now be saved as a <b>.badpix</b> project that keeps every layer. The old file is only replaced once the new one has been checked, two backups are kept, and BadPIX saves a copy on its own every two minutes. To test that, Sage made BadPIX crash on purpose. On restart it asked <i>"Recover unsaved work?"</i>, and the stroke came back.</p>
+          <div class="blooper"><b>Blooper:</b> the save dialog ignored the path Sage typed and saved a test file straight onto Tom's Desktop. It has been escorted off the premises.</div>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#6</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>Folders and stencils</h3>
+          <p>Layers can now live in <b>groups</b>: folders inside folders, each with its own opacity and blend mode, or "pass through", where the layers inside behave as if the folder weren't there. And every layer or group can have a <b>mask</b>: a stencil you paint with the normal brush. Black hides, white shows, greys are in between, and nothing is ever really erased.</p>
+          <p>Behind the scenes, the graphics card now walks the whole folder tree for every pixel. A plain, slow, obviously-correct version of the same maths checks its homework in the tests.</p>
+          <div class="blooper"><b>Blooper:</b> two new buttons quietly refused to appear. Their icons had been saved as invisible special characters, so the code that was supposed to add them couldn't find the spot.</div>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#7</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>Marching ants</h3>
+          <p>Selections arrived: rectangle, ellipse, lasso, polygon lasso and the magic wand, which grabs everything of a similar colour. Combine them (add, subtract, intersect), soften the edges, grow or shrink them. Paint, and the brush stays inside the lines. Delete, fill, cut, copy and paste work too, and you can paste images from other programs.</p>
+          <p>And, of course, the little animated dashed line around the selection that every image editor has. It's called "marching ants", and nobody remembers who decided that.</p>
+          <div class="blooper"><b>Blooper:</b> the new tool icons came out as empty boxes, because the icon font has no idea what a lasso looks like. And for the second time that week, a test forgot that a 90 % brush is not a 100 % brush.</div>
+        </div>
+      </div>
+
+      <div class="entry reveal">
+        <div class="when"><div class="num">#8</div><div class="date">4 December 2026</div></div>
+        <div class="body">
+          <h3>Everything can be bent</h3>
+          <p>The move tool drags layers around, or just the selected pixels. <b>Free transform</b> puts handles around something so you can scale, rotate, stretch it, or pull a corner into perspective. While you drag, the preview is drawn live by the graphics card using the same maths the final result uses, so what you see is what you get (the tests check that).</p>
+          <p>Also new: cropping, making the canvas bigger or smaller, resizing the whole image, and rotating or flipping the canvas. All undoable, down to the size of the canvas itself.</p>
+          <div class="blooper"><b>Blooper:</b> one test was sure that <code>(0, 0, 255)</code> means red. It's blue. Red, green, blue: the clue was in the order.</div>
+        </div>
+      </div>
     </div>
   </div>
 </section>
