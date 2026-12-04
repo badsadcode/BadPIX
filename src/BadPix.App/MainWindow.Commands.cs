@@ -41,6 +41,7 @@ public partial class MainWindow
         c.Add("edit.paste", "Paste as new layer", "Edit", "Ctrl+V", CmdPaste);
         c.Add("edit.delete", "Delete selected", "Edit", "Del", CmdDeleteSel, () => D.Selection != null);
         c.Add("edit.fill", "Fill with colour", "Edit", "Alt+Backspace", CmdFill);
+        c.Add("app.settings", "Settings…", "Edit", "Ctrl+,", ShowSettings, icon: "ui.settings", description: "Accent colour, screen colour correction and more");
         c.Add("edit.transform", "Free transform", "Edit", "Ctrl+T", CmdTransform, NoTransform,
             description: "Scale, rotate, stretch, perspective: Enter applies, Esc cancels");
 
@@ -97,9 +98,13 @@ public partial class MainWindow
         c.Add("view.zoomOut", "Zoom out", "View", "Ctrl+-", () => _canvas.ZoomBy(0.8));
         c.Add("view.rotateLeft", "Rotate view left 15°", "View", "4", () => _canvas.RotateBy(-15));
         c.Add("view.rotateRight", "Rotate view right 15°", "View", "6", () => _canvas.RotateBy(15));
-        c.Add("view.resetRotation", "Reset view rotation", "View", "5", () => _canvas.ResetRotation());
+        c.Add("view.resetRotation", "Reset view rotation", "View", "5", () => _canvas.ResetRotation(), icon: "ui.reset");
         c.Add("view.mirror", "Mirror view", "View", "Shift+M", () => _canvas.ToggleMirror(), isChecked: () => _canvas.View.Mirror);
-        c.Add("view.colorManage", "Colour-correct the screen", "View", null, () => _canvas.ColorManageDisplay = !_canvas.ColorManageDisplay,
+        c.Add("view.colorManage", "Colour-correct the screen", "View", null, () =>
+            {
+                _canvas.ColorManageDisplay = _settings.ColorManageDisplay = !_canvas.ColorManageDisplay;
+                _settings.Save();
+            },
             isChecked: () => _canvas.ColorManageDisplay, description: "Converts the picture's colours to this monitor's colour profile (switch off to compare)");
 
         // ---- Window (panels and layout)
@@ -108,11 +113,14 @@ public partial class MainWindow
             string id = p.Id;
             c.Add($"window.{id}", p.Title, "Window", null, () => _dock.Toggle(id), isChecked: () => _dock.Layout.IsVisible(id));
         }
+        c.Add("file.close", "Close picture", "File", "Ctrl+W", () => CloseDocument(_current), description: "Closes this tab (asks about unsaved changes)");
+        c.Add("window.nextDoc", "Next picture", "Window", "Ctrl+Tab", () => CmdNextDocument(+1));
+        c.Add("window.prevDoc", "Previous picture", "Window", "Ctrl+Shift+Tab", () => CmdNextDocument(-1));
         c.Add("window.resetLayout", "Reset layout", "Window", null, () => _dock.Reset(DefaultLayout()), description: "Puts every panel back where it started");
         c.Add("window.palette", "Command palette…", "Window", "Ctrl+Shift+P", ShowPalette);
 
         // ---- Pen
-        c.Add("pen.ink", "Windows Ink", "Pen", null, () => _host.UseWinTab(false), isChecked: () => _host.PenBackend == InputBackend.WindowsInk);
+        c.Add("pen.ink", "Windows Ink", "Pen", null, () => { _host.UseWinTab(false); SavePenInput(); }, isChecked: () => _host.PenBackend == InputBackend.WindowsInk);
         c.Add("pen.wintab", "WinTab (experimental)", "Pen", null, UseWinTab, isChecked: () => _host.PenBackend == InputBackend.WinTab);
 
         // ---- Help
@@ -164,8 +172,8 @@ public partial class MainWindow
 
     private IEnumerable<MenuSpec> MenuSpecs() =>
     [
-        new("_File", "file.new", "file.open", "file.save", "file.saveAs", "-", "file.export", "-", "file.exit"),
-        new("_Edit", "edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.copyMerged", "edit.paste", "-", "edit.delete", "edit.fill", "-", "edit.transform"),
+        new("_File", "file.new", "file.open", "file.save", "file.saveAs", "-", "file.export", "-", "file.close", "file.exit"),
+        new("_Edit", "edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.copyMerged", "edit.paste", "-", "edit.delete", "edit.fill", "-", "edit.transform", "-", "app.settings"),
         new("_Image", "image.cropToSelection", "image.canvasSize", "image.imageSize", "-", "image.rotateRight", "image.rotateLeft", "image.rotate180", "image.flipH", "image.flipV", "-",
             new MenuSpec("Convert to profile", [.. ColorProfile.BuiltIn.Select(p => (object)("image.convert." + ProfileId(p)))]),
             new MenuSpec("Assign profile", [.. ColorProfile.BuiltIn.Select(p => (object)("image.assign." + ProfileId(p)))])),
@@ -175,7 +183,7 @@ public partial class MainWindow
             "layer.addMask", "layer.toggleMask", "layer.applyMask", "layer.deleteMask", "-", "layer.mergeDown", "layer.flatten", "-",
             "layer.moveUp", "layer.moveDown", "layer.selectAbove", "layer.selectBelow"),
         new("_View", "view.fit", "view.actual", "view.zoomIn", "view.zoomOut", "-", "view.rotateLeft", "view.rotateRight", "view.resetRotation", "view.mirror", "-", "view.colorManage"),
-        new("_Window", [.. _dock.Panels.Select(p => (object)$"window.{p.Id}"), "-", "window.resetLayout", "-", "window.palette"]),
+        new("_Window", [.. _dock.Panels.Select(p => (object)$"window.{p.Id}"), "-", "window.resetLayout", "-", "window.nextDoc", "window.prevDoc", "-", "window.palette"]),
         new("_Pen", "pen.ink", "pen.wintab"),
         new("_Help", "help.shortcuts", "help.customise", "help.reload", "-", "help.about"),
     ];
@@ -228,6 +236,14 @@ public partial class MainWindow
     private void UseWinTab()
     {
         if (!_host.UseWinTab(true)) MessageBox.Show(this, _host.WinTabStatus, "WinTab", MessageBoxButton.OK, MessageBoxImage.Information);
+        SavePenInput();
+    }
+
+    /// <summary>The Pen menu and Settings › Pen are the same setting.</summary>
+    private void SavePenInput()
+    {
+        _settings.PenInput = _host.PenBackend == InputBackend.WinTab ? "wintab" : "ink";
+        _settings.Save();
     }
 
     private void ShowPalette()

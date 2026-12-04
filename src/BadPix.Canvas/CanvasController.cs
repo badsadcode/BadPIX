@@ -82,6 +82,9 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     /// <summary>The colour profile of the monitor the canvas is on (sRGB when it has none).</summary>
     public ColorProfile DisplayProfile { get; private set; } = ColorProfile.Srgb;
 
+    /// <summary>Pen pressure curve (Settings › Pen): 1 linear, below 1 a light touch gives more, above 1 needs a firmer press.</summary>
+    public float PressureGamma { get; set; } = 1f;
+
     /// <summary>Convert the picture's colours to the monitor's (View menu). On by default.</summary>
     public bool ColorManageDisplay
     {
@@ -113,15 +116,22 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
         return t.IsIdentity ? null : t;
     }
 
-    public void SetDocument(Document doc)
+    /// <summary>
+    /// Shows another document (opening a file, switching tabs). Anything half-done on the old one (a stroke, a
+    /// transform, a crop) is cancelled first. <paramref name="view"/>: where to look (a tab's remembered view); null fits.
+    /// </summary>
+    public void SetDocument(Document doc, ViewTransform.State? view = null)
     {
         CancelStroke();
+        if (_transform != null) CancelTransform();
+        if (CropPending) CancelCrop();
+        CancelSelectionDrag();
         _gpu?.Dispose();
         Document = doc;
         _gpu = new DocumentGpu(_renderer, doc);
         _gpu.SetSelection(doc.Selection);
         _polygon.Clear();
-        Fit();
+        if (view is { } v) View.Restore(v); else Fit();
         LayersChanged?.Invoke();
         DocumentEdited?.Invoke();
     }
@@ -138,6 +148,8 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     private Vector2 ViewCenter => new(_host.PixelWidth / 2f, _host.PixelHeight / 2f);
     public void ActualPixels() => View.ActualPixels(ViewCenter);
     public void ZoomBy(double factor) => View.ZoomAround(ViewCenter, factor);
+    /// <summary>A given zoom (1 = 100 %), around the middle of the view.</summary>
+    public void ZoomTo(double zoom) => View.SetZoom(zoom, ViewCenter);
     public void RotateBy(double degrees) => View.RotateAround(ViewCenter, degrees * Math.PI / 180);
     public void ResetRotation() => View.SetAngle(0, ViewCenter);
     public void ToggleMirror() => View.ToggleMirror(ViewCenter);
@@ -241,6 +253,15 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     /// <summary>The full composited image (BGRA8 straight alpha) from the GPU: for export and project previews.</summary>
     public byte[] ReadComposite() => _gpu!.ReadComposite();
 
+    /// <summary>A small copy of the picture for panels (from the GPU's mipmaps): 8-bit BGRA and its size.</summary>
+    public (byte[] Bgra, int Width, int Height) ReadPreview(int maxWidth) => _gpu!.ReadPreview(maxWidth);
+
+    /// <summary>The canvas area in window pixels.</summary>
+    public (int Width, int Height) ViewSize => (_host.PixelWidth, _host.PixelHeight);
+
+    /// <summary>Scrolls the view so <paramref name="doc"/> (a document point) is in the middle.</summary>
+    public void CenterOn(Vector2 doc) => View.PanBy(ViewCenter - View.ToScreen(doc));
+
     /// <summary>The full composited image as 16-bit RGBA straight alpha (export, flatten, copy merged).</summary>
     public ushort[] ReadComposite16() => _gpu!.ReadComposite16();
 
@@ -291,7 +312,7 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
                     byte g = tool == CanvasTool.Eraser ? (byte)0 : MaskGrey(Brush.Color);
                     brush = brush with { Mode = BrushMode.Paint, Color = (g, g, g) };
                 }
-                _stroke = new StrokeBuilder(brush);
+                _stroke = new StrokeBuilder(brush with { PressureGamma = PressureGamma });
                 _gpu!.BeginStroke(brush, layer, onMask);
                 AddToStroke(s);
                 break;

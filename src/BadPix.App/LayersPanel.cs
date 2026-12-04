@@ -137,7 +137,8 @@ public sealed class LayersPanel : StackPanel
         _canvas.Apply(LayerOps.SetProperties(_canvas.Document, _canvas.Document.ActiveLayer, label, change));
     }
 
-    private void Refresh()
+    /// <summary>Rebuilds the rows (also after the accent colour changes).</summary>
+    public void Refresh()
     {
         if (_canvas == null) return;
         var doc = _canvas.Document;

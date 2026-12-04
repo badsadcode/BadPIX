@@ -19,6 +19,17 @@ public sealed class ViewTransform
 
     public event Action? Changed;
 
+    /// <summary>The whole view, to put back later (each open picture remembers its own).</summary>
+    public readonly record struct State(double Zoom, double Angle, bool Mirror, Vector2 Pan);
+
+    public State Capture() => new(Zoom, Angle, Mirror, Pan);
+
+    public void Restore(State s)
+    {
+        Zoom = Math.Clamp(s.Zoom, MinZoom, MaxZoom); Angle = s.Angle; Mirror = s.Mirror; Pan = s.Pan;
+        Changed?.Invoke();
+    }
+
     private Matrix3x2 Linear => Matrix3x2.CreateScale((float)(Mirror ? -Zoom : Zoom), (float)Zoom) * Matrix3x2.CreateRotation((float)Angle);
 
     /// <summary>Document → window pixels.</summary>

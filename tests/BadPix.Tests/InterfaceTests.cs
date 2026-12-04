@@ -70,6 +70,42 @@ public class InterfaceTests
     }
 
     [Fact]
+    public void Settings_saves_only_changed_shortcuts_and_reset_brings_back_the_defaults()
+    {
+        CommandRegistry Make()
+        {
+            var r = new CommandRegistry();
+            r.Add("tool.brush", "Brush", "Tools", "B", () => { });
+            r.Add("file.save", "Save", "File", "Ctrl+S", () => { });
+            r.Add("edit.undo", "Undo", "Edit", "Ctrl+Z", () => { });
+            return r;
+        }
+        string path = Path.Combine(Path.GetTempPath(), "badpix-keys-" + Guid.NewGuid().ToString("N")[..8] + ".json");
+        try
+        {
+            var r = Make();
+            r["tool.brush"].Gesture = CommandRegistry.Parse("P");
+            r["file.save"].Gesture = null;   // Backspace in Settings: no shortcut
+            r.SaveOverrides(path);
+            var text = File.ReadAllText(path);
+            Assert.DoesNotContain("edit.undo", text);   // untouched: not written, so a later default still arrives
+
+            var again = Make();
+            Assert.Empty(again.LoadOverrides(path));
+            Assert.Equal(Key.P, again["tool.brush"].Gesture!.Key);
+            Assert.Null(again["file.save"].Gesture);
+            Assert.Equal(Key.Z, again["edit.undo"].Gesture!.Key);
+
+            again.ResetShortcuts();
+            Assert.Equal(Key.B, again["tool.brush"].Gesture!.Key);
+            Assert.Equal(Key.S, again["file.save"].Gesture!.Key);
+            again.SaveOverrides(path);
+            Assert.Equal("{}", File.ReadAllText(path).Trim());
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void Every_tool_has_a_unique_id_and_families_share_keys_on_purpose()
     {
         Assert.Equal(ToolList.All.Count, ToolList.All.Select(t => t.Id).Distinct().Count());

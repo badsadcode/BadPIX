@@ -28,6 +28,8 @@ public sealed class AppCommand
     /// <summary>Longer explanation (tooltips, command palette).</summary>
     public string? Description { get; init; }
     public Shortcut? Gesture { get; set; }
+    /// <summary>The shortcut BadPIX comes with (for "reset", and so the overrides file only holds real changes).</summary>
+    public Shortcut? DefaultGesture { get; init; }
     /// <summary>Extra built-in keys for the same command (not shown in menus, not overridable), e.g. Ctrl+Y for redo.</summary>
     public List<Shortcut> AliasGestures { get; } = [];
     public string GestureText => Gesture?.ToString() ?? "";
@@ -75,7 +77,7 @@ public sealed class CommandRegistry
         var c = new AppCommand
         {
             Id = id, Title = title, Category = category, Execute = execute, CanExecute = canExecute, Icon = icon,
-            IsChecked = isChecked, Description = description, Gesture = Parse(gesture),
+            IsChecked = isChecked, Description = description, Gesture = Parse(gesture), DefaultGesture = Parse(gesture),
         };
         _commands.Add(c);
         _byId[id] = c;
@@ -129,6 +131,24 @@ public sealed class CommandRegistry
         }
         catch (Exception ex) { problems.Add("keybindings.json: " + ex.Message); }
         return problems;
+    }
+
+    /// <summary>
+    /// Saves only the shortcuts that differ from BadPIX's own (an empty string means "no shortcut"), so new built-in
+    /// shortcuts in later versions still arrive for everything you didn't change.
+    /// </summary>
+    public void SaveOverrides(string? path = null)
+    {
+        path ??= KeybindingsPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var map = _commands.Where(c => c.Gesture != c.DefaultGesture).ToDictionary(c => c.Id, c => c.Gesture?.ToString() ?? "");
+        File.WriteAllText(path, JsonSerializer.Serialize(map, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+    }
+
+    /// <summary>Every shortcut back to BadPIX's own.</summary>
+    public void ResetShortcuts()
+    {
+        foreach (var c in _commands) c.Gesture = c.DefaultGesture;
     }
 
     /// <summary>Writes every command and its current shortcut, ready to edit.</summary>

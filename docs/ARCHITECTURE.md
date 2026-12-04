@@ -649,3 +649,24 @@ value noise), uploaded once per kind as R32_Float textures, and read with `Load(
 filtering in the shader, mirroring the C# exactly (hardware filtering rounds its weights to 8 bits). `BrushLibrary`
 holds the eleven presets; `BrushesPanel` paints its previews with `ReferenceStroke`. Not yet: a brush editor ("brush
 studio"), custom tips from images or selections, `.badbrush` files, tilt dynamics, smudge/wet media.
+
+## Implementation status (mockup round: tabs, footer, navigator, settings, 2026-12-04)
+
+Several documents: `OpenDocument` (document, saved/autosaved revision, remembered `ViewTransform.State`, recovered-from
+path, start blank) in `MainWindow._docs`; `CanvasController.SetDocument(doc, view)` swaps the canvas (cancelling any
+transform, crop or selection drag). Autosave and crash recovery work per document. `DocumentTabs` above the canvas,
+`CanvasFooter` below it (view commands plus size, depth and profile with a convert/assign menu). `NavigatorPanel` and
+`HistogramPanel` read a small copy of the composite (`DocumentGpu.ReadPreview(maxWidth)`, from its mip chain) every
+250 ms. The composite's mips are now made by our own compute shader (`CSMip`, alpha-weighted average per 2×2, one
+dispatch per level and array slice): `GenerateMips` filled only array slice 0 on WARP, and the alpha weighting also
+removes the old "slight fringes at transparent edges" limit noted under increment 2a.
+
+`AppSettings` (`%APPDATA%\BadPIX\settings.json`, broken values fall back to defaults) and `Theme` (accent brushes
+replaced at run time; `AccentHover` and `AccentDim` are mixed from the accent; everything uses `DynamicResource`).
+`SettingsWindow` builds every setting as a row tagged with its section and search words; a search shows matching rows
+from all sections (every word must match). Changes apply at once (`MainWindow.ApplySettings`: autosave interval,
+`History.BudgetBytes` for every open document, `CanvasController.PressureGamma`, pen backend once the canvas window
+exists) and are saved. New pictures get the chosen profile (assigned: they're empty); "convert opened pictures" runs
+`ProfileOps.Convert` as an undoable step after opening. Shortcuts: `AppCommand.DefaultGesture`,
+`CommandRegistry.SaveOverrides` writes only what differs from the defaults (empty string = no shortcut), so new
+built-in shortcuts still reach users; `ResetShortcuts`. The Pen menu and Settings › Pen share the same setting.

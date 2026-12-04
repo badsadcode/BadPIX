@@ -30,10 +30,16 @@ public partial class MainWindow : Window
     private readonly LayersPanel _layers = new();
     private readonly AdjustmentsPanel _adjustments = new();
     private readonly BrushesPanel _brushes = new();
+    private readonly AppSettings _settings = AppSettings.Load();
+    private readonly Border _footerSlot = new();
+    private readonly HistogramPanel _histogram = new();
+    private NavigatorPanel? _navigator;
+    // The navigator and histogram share one small readback, a moment after edits stop.
+    private readonly System.Windows.Threading.DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private CanvasFooter? _footer;
     private readonly PenDiagnosticsPanel _diagnostics = new();
     private readonly Dictionary<CanvasTool, RadioButton> _toolButtons = [];
     private readonly DispatcherTimer _diagTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
-    private long _savedRevision;
     private bool _syncingUi;
 
     // diagnostics
@@ -44,16 +50,28 @@ public partial class MainWindow : Window
     public MainWindow(string? openPath)
     {
         InitializeComponent();
+        if (Theme.TryParse(_settings.Accent, out var accent) && accent != Theme.Accent) Theme.Apply(accent);
         _gpu = GpuDevice.TryCreate(out var reason) ?? throw new InvalidOperationException("BadPIX needs Direct3D 11: " + reason);
         _renderer = new CanvasRenderer(_gpu);
         _host = new CanvasHost(_renderer);
         Icons.CursorFactory.Install();
-        _canvas = new CanvasController(_host, _renderer, Document.CreateBlank(2560, 1440, (255, 255, 255)));
+        _canvas = new CanvasController(_host, _renderer, NewBlank(2560, 1440, false));
+        _current = new OpenDocument(_canvas.Document) { StartBlank = true };
+        _docs.Add(_current);
+        _navigator = new NavigatorPanel(_canvas);
+        _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); RefreshPreviews(); };
         _gpuText = _gpu.IsSoftware ? $"⚠ {_gpu.Description}: {reason}" : _gpu.Description;
         StatusGpu.Text = _gpuText;
 
         // Panels and the dock host around the canvas.
-        _dock = new DockHost(this, new Border { Background = new SolidColorBrush(Color.FromRgb(0x1F, 0x1D, 0x24)), Child = _host }, PanelDefs(),
+        // The middle: the canvas with its footer bar (made once the commands exist).
+        var center = new DockPanel();
+        DockPanel.SetDock(_tabs, Dock.Top);
+        DockPanel.SetDock(_footerSlot, Dock.Bottom);
+        center.Children.Add(_tabs);
+        center.Children.Add(_footerSlot);
+        center.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(0x1F, 0x1D, 0x24)), Child = _host });
+        _dock = new DockHost(this, center, PanelDefs(),
             LoadLayout(), e => OnKeyDown(this, e));
         DockSlot.Child = _dock;
 
@@ -79,6 +97,15 @@ public partial class MainWindow : Window
         _canvas.DocumentEdited += OnDocumentEdited;
         _canvas.Notice += ShowNotice;
         _canvas.DisplayChanged += UpdateDisplayStatus;
+        ApplySettings();
+        Theme.AccentChanged += () =>
+        {
+            DocumentGpu.HighlightColor = new System.Numerics.Vector4(Theme.Accent.R / 255f, Theme.Accent.G / 255f, Theme.Accent.B / 255f, 1);
+            _layers.Refresh();
+            _brushes.ShowCurrent(_canvas.Brush.Name);
+            _host.Invalidate();
+        };
+        DocumentGpu.HighlightColor = new System.Numerics.Vector4(Theme.Accent.R / 255f, Theme.Accent.G / 255f, Theme.Accent.B / 255f, 1);
         // The monitor (and its colour profile) can change whenever the window moves or comes back.
         LocationChanged += (_, _) => _canvas.CheckDisplay();
         SizeChanged += (_, _) => _canvas.CheckDisplay();
@@ -102,6 +129,7 @@ public partial class MainWindow : Window
         var problems = _commands.LoadOverrides();
         BuildMenus();
         BuildCommandBar();
+        _footerSlot.Child = _footer = new CanvasFooter(_canvas, _commands);
         BuildTools();
         SetTool(CanvasTool.Brush);
         PaletteButton.Click += (_, _) => ShowPalette();
@@ -129,9 +157,10 @@ public partial class MainWindow : Window
             if (problems.Count > 0) ShowNotice("Shortcut settings: " + string.Join("; ", problems));
             foreach (var (key, ids) in _commands.Clashes()) ShowNotice($"Shortcut {key} is used by {string.Join(" and ", ids)}: only the first works.");
             OfferRecovery();
-            if (openPath != null && !_recovering) OpenFile(openPath);
+            if (openPath != null) OpenFile(openPath);
             OnDocumentEdited();
             _canvas.CheckDisplay(force: true);
+            ApplySettings();   // again now the canvas window exists (WinTab needs it)
         };
     }
 
@@ -141,6 +170,8 @@ public partial class MainWindow : Window
     [
         new("colour", "Colour", _picker, DockZone.Right),
         new("brushes", "Brushes", _brushes, DockZone.Left),
+        new("navigator", "Navigator", _navigator!, DockZone.Left),
+        new("histogram", "Histogram", _histogram, DockZone.Left, HomeWith: "navigator"),
         new("adjustments", "Adjustments", _adjustments, DockZone.Right, HomeWith: "colour"),
         new("layers", "Layers", _layers, DockZone.Right),
         new("pen", "Pen diagnostics", _diagnostics, DockZone.Right, HomeOwnGroup: false),
@@ -151,7 +182,11 @@ public partial class MainWindow : Window
     {
         RightWidth = 300,
         LeftWidth = 270,
-        Left = [new DockGroup { Panels = ["brushes"], Selected = "brushes", Size = 1 }],
+        Left =
+        [
+            new DockGroup { Panels = ["brushes"], Selected = "brushes", Size = 1.6 },
+            new DockGroup { Panels = ["navigator", "histogram"], Selected = "navigator", Size = 1 },
+        ],
         Right =
         [
             new DockGroup { Panels = ["colour", "adjustments"], Selected = "colour", Size = 1.15 },
@@ -334,7 +369,11 @@ public partial class MainWindow : Window
         ToleranceSlider.ValueChanged += (_, e) => { _canvas.WandTolerance = (int)e.NewValue; ToleranceText.Text = $"{(int)e.NewValue}"; };
         ContiguousBox.Click += (_, _) => _canvas.WandContiguous = ContiguousBox.IsChecked == true;
         MergedBox.Click += (_, _) => _canvas.WandSampleMerged = MergedBox.IsChecked == true;
-        AutoSelectBox.Click += (_, _) => _canvas.AutoSelectLayer = AutoSelectBox.IsChecked == true;
+        AutoSelectBox.Click += (_, _) =>
+        {
+            _canvas.AutoSelectLayer = _settings.PickLayerByClicking = AutoSelectBox.IsChecked == true;
+            _settings.Save();
+        };
         MoveTransformButton.Click += (_, _) => _commands.Run("edit.transform");
     }
 
@@ -383,6 +422,42 @@ public partial class MainWindow : Window
 
     private string _gpuText = "";
 
+    /// <summary>One small copy of the picture for the navigator and the histogram.</summary>
+    private void RefreshPreviews()
+    {
+        if (!_dock.Layout.IsVisible("navigator") && !_dock.Layout.IsVisible("histogram")) return;
+        var (px, w, h) = _canvas.ReadPreview(512);
+        _navigator?.SetPicture(px, w, h);
+        _histogram.SetPicture(px);
+    }
+
+    /// <summary>Puts the saved settings into the canvas and the options bar.</summary>
+    private void ApplySettings()
+    {
+        if (_canvas.ColorManageDisplay != _settings.ColorManageDisplay) _canvas.ColorManageDisplay = _settings.ColorManageDisplay;
+        _canvas.AutoSelectLayer = _settings.PickLayerByClicking;
+        AutoSelectBox.IsChecked = _settings.PickLayerByClicking;
+        _canvas.PressureGamma = _settings.PressureGamma;
+        if (Environment.GetEnvironmentVariable("BADPIX_AUTOSAVE_SECONDS") == null)
+            _autosaveTimer.Interval = TimeSpan.FromMinutes(Math.Clamp(_settings.AutosaveMinutes, 1, 60));
+        foreach (var d in _docs) d.Doc.History.BudgetBytes = UndoBudget;
+        bool wantTab = _settings.PenInput == "wintab";
+        if (wantTab != (_host.PenBackend == InputBackend.WinTab) && _host.IsLoaded)
+        {
+            if (wantTab) UseWinTab(); else _host.UseWinTab(false);
+            if (wantTab && _host.PenBackend != InputBackend.WinTab) { _settings.PenInput = "ink"; _settings.Save(); }
+        }
+    }
+
+    private long UndoBudget => Math.Clamp(_settings.UndoMegabytes, 128, 65536) * 1024L * 1024;
+
+    private void ShowSettings()
+    {
+        var w = new SettingsWindow(this, _settings, _commands, id => _commands.Run(id));
+        w.Changed += ApplySettings;
+        w.ShowDialog();
+    }
+
     /// <summary>GPU and screen colour in the status bar (right).</summary>
     private void UpdateDisplayStatus()
     {
@@ -397,12 +472,16 @@ public partial class MainWindow : Window
     private void OnDocumentEdited()
     {
         var doc = _canvas.Document;
-        bool dirty = doc.History.Revision != _savedRevision;
+        bool dirty = _current.IsDirty;
+        _tabs.Show(_docs, _current);
         Title = $"{(dirty ? "● " : "")}{doc.Title} — BadPIX";   // still used by the taskbar and Alt+Tab
         TitleText.Text = $"{(dirty ? "● " : "")}{doc.Title}";
         int layerCount = doc.AllLayers().Count(l => !l.IsGroup);   // pixel and adjustment layers (groups are folders)
-        StatusDoc.Text = $"{doc.Width} × {doc.Height} px · 16-bit RGBA · {(doc.Profile.IsSrgb ? "sRGB" : doc.Profile.Name)} · {layerCount} layer{(layerCount == 1 ? "" : "s")}" +
+        StatusDoc.Text = $"{layerCount} layer{(layerCount == 1 ? "" : "s")}" +   // size, depth and profile are in the bar under the canvas
                          (doc.EditMask ? $" · painting the mask of \"{doc.ActiveLayer.Name}\"" : "");
+        _footer?.Update();
+        _previewTimer.Stop();
+        _previewTimer.Start();
         if (_canvas.Brush.Color is var c) _picker.AddRecent(Color.FromRgb(c.R, c.G, c.B));
         CommandUi.RefreshToolbar(CommandBar);
         UpdateStatus();
@@ -412,7 +491,9 @@ public partial class MainWindow : Window
     {
         var v = _canvas.View;
         double deg = v.Angle * 180 / Math.PI;
-        StatusZoom.Text = $"{v.Zoom * 100:0.#} %" + (Math.Abs(deg) > 0.05 ? $" · {deg:0.#}°" : "") + (v.Mirror ? " · mirrored" : "");
+        StatusZoom.Text = (Math.Abs(deg) > 0.05 ? $"turned {deg:0.#}°" : "") + (v.Mirror ? (Math.Abs(deg) > 0.05 ? " · " : "") + "mirrored" : "");
+        _footer?.Update();
+        _navigator?.UpdateView();
         StatusPos.Text = _canvas.PointerDoc is { } p ? $"{Math.Floor(p.X):0}, {Math.Floor(p.Y):0}" : "";
     }
 

@@ -468,6 +468,34 @@ void CSComposite(uint3 id : SV_DispatchThreadID)
     CompositeOut[uint3(local, tile)] = acc;
 }
 
+// ---------------------------------------------------------------- mipmaps of the composite (zoomed-out views, previews)
+//
+// Made here rather than with GenerateMips: Windows' software renderer (WARP) only made them for the first array slice,
+// and here the average can be weighted by alpha, so transparent pixels don't darken their neighbours' colour.
+
+cbuffer MipConstants : register(b0)
+{
+    uint MipSize;     // edge of the level being made
+    uint3 MipPad;
+};
+
+StructuredBuffer<uint> MipTiles : register(t0);   // which tiles (array slices) to update
+Texture2DArray<float4> MipSrc   : register(t1);   // the level above (one mip, all slices)
+RWTexture2DArray<unorm float4> MipDst : register(u0);
+
+[numthreads(8, 8, 1)]
+void CSMip(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= MipSize || id.y >= MipSize) return;
+    uint t = MipTiles[id.z];
+    int2 p = (int2)id.xy * 2;
+    float4 a = MipSrc.Load(int4(p, t, 0)), b = MipSrc.Load(int4(p + int2(1, 0), t, 0));
+    float4 c = MipSrc.Load(int4(p + int2(0, 1), t, 0)), d = MipSrc.Load(int4(p + int2(1, 1), t, 0));
+    float A = a.a + b.a + c.a + d.a;
+    float3 rgb = A > 0 ? (a.rgb * a.a + b.rgb * b.a + c.rgb * c.a + d.rgb * d.a) / A : 0;
+    MipDst[uint3(id.xy, t)] = float4(rgb, A / 4);
+}
+
 // ---------------------------------------------------------------- display: document -> window
 
 cbuffer DisplayConstants : register(b0)

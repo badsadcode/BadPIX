@@ -27,6 +27,8 @@ public sealed class CanvasRenderer : IDisposable
     internal ID3D11Buffer MergeConstants { get; }
     internal ID3D11Buffer DisplayConstants { get; }
     internal ID3D11Buffer CompositeConstants { get; }
+    internal ID3D11ComputeShader MipShader { get; }
+    internal ID3D11Buffer MipConstants { get; }
 
     public CanvasRenderer(GpuDevice gpu)
     {
@@ -48,6 +50,8 @@ public sealed class CanvasRenderer : IDisposable
         MergeConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<MergeCB>(), BindFlags.ConstantBuffer));
         DisplayConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<DisplayCB>(), BindFlags.ConstantBuffer));
         CompositeConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<CompositeCB>(), BindFlags.ConstantBuffer));
+        MipShader = d.CreateComputeShader(Compile(src, "CSMip", "cs_5_0"));
+        MipConstants = d.CreateBuffer(new BufferDescription(16, BindFlags.ConstantBuffer));
     }
 
     private static string LoadShaderSource()
@@ -64,6 +68,7 @@ public sealed class CanvasRenderer : IDisposable
 
     public void Dispose()
     {
+        MipShader.Dispose(); MipConstants.Dispose();
         DabShader.Dispose(); CompositeShader.Dispose(); CompositeConstants.Dispose(); FullScreen.Dispose(); MergeShader.Dispose(); DisplayShader.Dispose();
         LineVs.Dispose(); LinePs.Dispose(); LineLayout.Dispose(); LineConstants.Dispose();
         Trilinear.Dispose(); DabConstants.Dispose(); MergeConstants.Dispose(); DisplayConstants.Dispose();
@@ -80,6 +85,12 @@ internal struct DabCB
     public int SizeX, SizeY, DocW, DocH;
     public float Cos, Sin, Roundness, Lod;           // tip frame (BrushMath.DabCoverage)
     public uint UseTip, TipSize, TipLevels, Pad;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct MipCB
+{
+    public uint Size, Pad0, Pad1, Pad2;
 }
 
 [StructLayout(LayoutKind.Sequential)]

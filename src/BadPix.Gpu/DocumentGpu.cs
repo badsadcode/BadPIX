@@ -55,7 +55,8 @@ public sealed class DocumentGpu : IDisposable
     private readonly ID3D11Texture2D _composite, _mask, _scratch;
     private readonly ID3D11ShaderResourceView _compositeSrv, _maskSrv, _scratchSrv;
     private readonly ID3D11UnorderedAccessView _compositeUav, _maskUav;
-    private readonly ID3D11ShaderResourceView?[] _compositeSliceSrv;
+    private readonly ID3D11ShaderResourceView[] _mipSrc;     // level L of the composite, all slices (read when making L + 1)
+    private readonly ID3D11UnorderedAccessView[] _mipDst;    // level L, all slices (written); index 0 unused
 
     // the layer tile pool
     private readonly List<(ID3D11Texture2D Tex, ID3D11ShaderResourceView Srv, ID3D11RenderTargetView?[] Rtv)> _pages = [];
@@ -125,12 +126,20 @@ public sealed class DocumentGpu : IDisposable
         {
             Width = Tile.Size, Height = Tile.Size, MipLevels = Mips, ArraySize = (uint)_tileCount,
             Format = Format.R16G16B16A16_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
-            BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget | BindFlags.UnorderedAccess, MiscFlags = ResourceOptionFlags.GenerateMips,
+            BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess,
         });
         _compositeSrv = Device.CreateShaderResourceView(_composite);
         _compositeUav = Device.CreateUnorderedAccessView(_composite,
             new UnorderedAccessViewDescription(_composite, UnorderedAccessViewDimension.Texture2DArray, Format.R16G16B16A16_UNorm, 0, 0, (uint)_tileCount));
-        _compositeSliceSrv = new ID3D11ShaderResourceView?[_tileCount];
+        _mipSrc = new ID3D11ShaderResourceView[Mips];
+        _mipDst = new ID3D11UnorderedAccessView[Mips];
+        for (int l = 0; l < Mips; l++)
+        {
+            _mipSrc[l] = Device.CreateShaderResourceView(_composite,
+                new ShaderResourceViewDescription(_composite, ShaderResourceViewDimension.Texture2DArray, Format.R16G16B16A16_UNorm, (uint)l, 1, 0, (uint)_tileCount));
+            _mipDst[l] = Device.CreateUnorderedAccessView(_composite,
+                new UnorderedAccessViewDescription(_composite, UnorderedAccessViewDimension.Texture2DArray, Format.R16G16B16A16_UNorm, (uint)l, 0, (uint)_tileCount));
+        }
 
         _mask = Device.CreateTexture2D(new Texture2DDescription
         {
@@ -311,9 +320,26 @@ public sealed class DocumentGpu : IDisposable
             new RenderTargetViewDescription(page.Tex, RenderTargetViewDimension.Texture2DArray, Format.R16G16B16A16_UNorm, 0, (uint)s, 1));
     }
 
-    private ID3D11ShaderResourceView CompositeSliceSrv(int slice) =>
-        _compositeSliceSrv[slice] ??= Device.CreateShaderResourceView(_composite,
-            new ShaderResourceViewDescription(_composite, ShaderResourceViewDimension.Texture2DArray, Format.R16G16B16A16_UNorm, 0, Mips, (uint)slice, 1));
+    /// <summary>Remakes the composite's smaller levels for the tiles in the tile list (Shaders/Canvas.hlsl, CSMip).</summary>
+    private void MakeMips(int tileCount)
+    {
+        Ctx.CSSetShader(_r.MipShader);
+        Ctx.CSSetConstantBuffer(0, _r.MipConstants);
+        Ctx.CSSetShaderResource(0, _tileListSrv!);
+        for (int l = 1; l < Mips; l++)
+        {
+            uint size = (uint)(Tile.Size >> l);
+            var cb = new MipCB { Size = size };
+            Ctx.UpdateSubresource(in cb, _r.MipConstants);
+            Ctx.CSSetShaderResource(1, _mipSrc[l - 1]);
+            Ctx.CSSetUnorderedAccessView(0, _mipDst[l]);
+            Ctx.Dispatch((size + 7) / 8, (size + 7) / 8, (uint)tileCount);
+            Ctx.CSSetUnorderedAccessView(0, null!);
+            Ctx.CSSetShaderResource(1, null!);
+        }
+        Ctx.CSSetShaderResource(0, null!);
+    }
+
 
     /// <summary>
     /// Rebuilds what the composite shader reads: all lookup tables in one buffer, and the visible layer tree flattened
@@ -469,7 +495,54 @@ public sealed class DocumentGpu : IDisposable
         Ctx.Dispatch(Tile.Size / 8, Tile.Size / 8, (uint)tiles.Length);
         Ctx.CSSetUnorderedAccessView(0, null!);
         for (uint i = 0; i < 15; i++) Ctx.CSSetShaderResource(i, null!);
-        foreach (var t in tiles) Ctx.GenerateMips(CompositeSliceSrv((int)t));
+        MakeMips(tiles.Length);
+    }
+
+    /// <summary>
+    /// A small copy of the composite for panels (navigator, histogram): read from the composite's mipmaps, so it costs a
+    /// few hundred pixels, not the whole image. The largest level whose width fits <paramref name="maxWidth"/>.
+    /// Returns 8-bit BGRA straight alpha and its size.
+    /// </summary>
+    public (byte[] Bgra, int Width, int Height) ReadPreview(int maxWidth)
+    {
+        FlushComposite();
+        int level = 0;
+        while (level < Mips - 1 && ((long)_doc.Width >> level) > maxWidth) level++;
+        int tileW = Tile.Size >> level;
+        int w = Math.Max(1, _doc.Width >> level), h = Math.Max(1, _doc.Height >> level);
+        using var staging = Device.CreateTexture2D(new Texture2DDescription
+        {
+            Width = (uint)tileW, Height = (uint)tileW, MipLevels = 1, ArraySize = (uint)_tileCount, Format = Format.R16G16B16A16_UNorm,
+            SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging, CPUAccessFlags = CpuAccessFlags.Read,
+        });
+        for (int t = 0; t < _tileCount; t++)
+            Ctx.CopySubresourceRegion(staging, D3D11.CalculateSubResourceIndex(0, (uint)t, 1), 0, 0, 0,
+                _composite, D3D11.CalculateSubResourceIndex((uint)level, (uint)t, Mips));
+        var dst = new byte[w * h * 4];
+        var row = new short[tileW * 4];
+        for (int t = 0; t < _tileCount; t++)
+        {
+            int x0 = t % _doc.TilesX * tileW, y0 = t / _doc.TilesX * tileW;
+            int cw = Math.Min(tileW, w - x0), ch = Math.Min(tileW, h - y0);
+            if (cw <= 0 || ch <= 0) continue;
+            uint sub = D3D11.CalculateSubResourceIndex(0, (uint)t, 1);
+            var map = Ctx.Map(staging, sub, MapMode.Read);
+            try
+            {
+                for (int y = 0; y < ch; y++)
+                {
+                    Marshal.Copy(map.DataPointer + y * (nint)map.RowPitch, row, 0, cw * 4);
+                    int o = ((y0 + y) * w + x0) * 4;
+                    for (int x = 0; x < cw; x++)
+                    {   // RGBA16 → BGRA8
+                        dst[o + x * 4] = Px.To8((ushort)row[x * 4 + 2]); dst[o + x * 4 + 1] = Px.To8((ushort)row[x * 4 + 1]);
+                        dst[o + x * 4 + 2] = Px.To8((ushort)row[x * 4]); dst[o + x * 4 + 3] = Px.To8((ushort)row[x * 4 + 3]);
+                    }
+                }
+            }
+            finally { Ctx.Unmap(staging, sub); }
+        }
+        return (dst, w, h);
     }
 
     /// <summary>The composited image (what you see, without the checkerboard) as 8-bit BGRA straight alpha.</summary>
@@ -774,8 +847,8 @@ public sealed class DocumentGpu : IDisposable
         return true;
     }
 
-    /// <summary>The outline of the layer the move tool would pick (BadPIX red).</summary>
-    private static readonly Vector4 HighlightColor = new(0xE8 / 255f, 0x34 / 255f, 0x3A / 255f, 1);
+    /// <summary>The outline of the layer the move tool would pick (the accent colour; the app sets it).</summary>
+    public static Vector4 HighlightColor { get; set; } = new(0xE8 / 255f, 0x34 / 255f, 0x3A / 255f, 1);
 
     /// <summary>
     /// Lines in screen pixels: dashed black-and-white (shapes and lasso paths being drawn), or one solid colour (the
@@ -819,7 +892,8 @@ public sealed class DocumentGpu : IDisposable
 
     public void Dispose()
     {
-        foreach (var v in _compositeSliceSrv) v?.Dispose();
+        foreach (var v in _mipSrc) v.Dispose();
+        foreach (var v in _mipDst) v.Dispose();
         foreach (var p in _pages) { foreach (var v in p.Rtv) v?.Dispose(); p.Srv.Dispose(); p.Tex.Dispose(); }
         _staging?.Dispose();
         _indirectSrv?.Dispose(); _indirect?.Dispose(); _opsSrv?.Dispose(); _ops?.Dispose(); _tileListSrv?.Dispose(); _tileList?.Dispose(); _lutsSrv?.Dispose(); _luts?.Dispose();

@@ -24,11 +24,11 @@ public partial class MainWindow
         Interval = int.TryParse(Environment.GetEnvironmentVariable("BADPIX_AUTOSAVE_SECONDS"), out var sec) && sec > 0
             ? TimeSpan.FromSeconds(sec) : TimeSpan.FromMinutes(2),
     };
-    private long _autosavedRevision;
+    /// <summary>Every open picture (a tab each) and the one on the canvas.</summary>
+    private readonly List<OpenDocument> _docs = [];
+    private OpenDocument _current = null!;
+    private readonly DocumentTabs _tabs = new();
     private Task _saving = Task.CompletedTask;
-    private bool _recovering;
-    /// <summary>An autosave of a crashed session we opened: deleted once this session has saved or autosaved the work.</summary>
-    private string? _recoveredFrom;
 
     private const string ProjectFilter = "BadPIX project|*.badpix";
     private static readonly string OpenFilter = "BadPIX projects and images|*.badpix;" + ImageFiles.OpenFilter[(ImageFiles.OpenFilter.IndexOf('|') + 1)..];
@@ -37,68 +37,144 @@ public partial class MainWindow
     {
         _autosaveTimer.Tick += (_, _) => Autosave();
         _autosaveTimer.Start();
+        _tabs.Picked += SwitchTo;
+        _tabs.CloseRequested += d => CloseDocument(d);
+        _tabs.NewRequested += CmdNew;
     }
 
-    private bool IsDirty => _canvas.Document.History.Revision != _savedRevision;
+    private bool IsDirty => _current.IsDirty;
 
-    // ------------------------------------------------------------------ new / open
+    private OpenDocument? Find(Document d) => _docs.FirstOrDefault(o => o.Doc == d);
 
-    private bool ConfirmDiscard()
+    // ------------------------------------------------------------------ tabs
+
+    /// <summary>Shows another open picture, remembering where we were looking in this one.</summary>
+    private void SwitchTo(OpenDocument d)
     {
-        if (!IsDirty) return true;
-        var r = MessageBox.Show(this, $"\"{_canvas.Document.Title}\" has unsaved changes. Save them first?",
+        if (d == _current) return;
+        _current.View = _canvas.View.Capture();
+        try { _canvas.SetDocument(d.Doc, d.View); }
+        catch (NotSupportedException ex) { MessageBox.Show(this, ex.Message, "Canvas too large", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+        _current = d;
+        StatusMessage.Text = "";
+        OnDocumentEdited();
+    }
+
+    private void CmdNextDocument(int step)
+    {
+        if (_docs.Count < 2) return;
+        int i = (_docs.IndexOf(_current) + step + _docs.Count) % _docs.Count;
+        SwitchTo(_docs[i]);
+    }
+
+    /// <summary>Asks about unsaved changes in <paramref name="d"/> (showing it first). False: the user cancelled.</summary>
+    private bool ConfirmDiscard(OpenDocument d)
+    {
+        if (!d.IsDirty) return true;
+        SwitchTo(d);
+        var r = MessageBox.Show(this, $"\"{d.Doc.Title}\" has unsaved changes. Save them first?",
             "BadPIX", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
         if (r == MessageBoxResult.Cancel) return false;
         return r == MessageBoxResult.No || SaveNow(saveAs: false);
     }
 
+    /// <summary>Closes a tab (asking about unsaved changes). The last one is replaced by an empty picture.</summary>
+    private bool CloseDocument(OpenDocument d)
+    {
+        if (!ConfirmDiscard(d)) return false;
+        _recovery.Discard(d.Doc.Id);
+        int i = _docs.IndexOf(d);
+        _docs.Remove(d);
+        if (_docs.Count == 0) AddDocument(NewBlank(2560, 1440, false), [], startBlank: true);
+        else if (d == _current)
+        {
+            _current = _docs[Math.Min(i, _docs.Count - 1)];
+            _canvas.SetDocument(_current.Doc, _current.View);
+            OnDocumentEdited();
+        }
+        else OnDocumentEdited();
+        return true;
+    }
+
+    /// <summary>Opens a picture in a new tab (replacing the untouched start-up blank) and shows it.</summary>
+    private OpenDocument? AddDocument(Document doc, IReadOnlyList<string> notes, bool dirty = false, bool startBlank = false)
+    {
+        var replace = _docs.Count == 1 && _current.IsUntouchedStartBlank ? _current : null;
+        if (_docs.Count > 0) _current.View = _canvas.View.Capture();
+        try { _canvas.SetDocument(doc); }
+        catch (NotSupportedException ex)
+        {
+            MessageBox.Show(this, ex.Message, "Canvas too large", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (_docs.Count > 0) _canvas.SetDocument(_current.Doc, _current.View);
+            return null;
+        }
+        doc.History.BudgetBytes = UndoBudget;
+        var d = new OpenDocument(doc) { StartBlank = startBlank };
+        if (dirty) d.SavedRevision = -1;
+        if (replace != null) { _docs[_docs.IndexOf(replace)] = d; _recovery.Discard(replace.Doc.Id); }
+        else _docs.Add(d);
+        _current = d;
+        StatusMessage.Text = string.Join("  ", notes);
+        OnDocumentEdited();
+        return d;
+    }
+
+    // ------------------------------------------------------------------ new / open
+
     private void CmdNew()
     {
-        if (!ConfirmDiscard()) return;
         var dlg = new NewDocumentWindow { Owner = this };
         if (dlg.ShowDialog() != true) return;
-        SetDocument(Document.CreateBlank(dlg.PixelWidth, dlg.PixelHeight, dlg.Transparent ? null : (255, 255, 255)), []);
+        AddDocument(NewBlank(dlg.PixelWidth, dlg.PixelHeight, dlg.Transparent), []);
+    }
+
+    /// <summary>A new empty picture in the colour profile chosen in Settings.</summary>
+    private Document NewBlank(int w, int h, bool transparent)
+    {
+        var doc = Document.CreateBlank(w, h, transparent ? null : (255, 255, 255));
+        doc.Profile = AppSettings.ProfileFor(_settings.NewPictureProfile);   // empty: nothing to convert
+        return doc;
+    }
+
+    /// <summary>Settings › Colour › "Convert to the new-picture profile": an undoable step right after opening.</summary>
+    private void ApplyOpenedProfilePolicy(OpenDocument? d)
+    {
+        if (d == null || _settings.OpenedProfile != "convert") return;
+        var target = AppSettings.ProfileFor(_settings.NewPictureProfile);
+        if (d.Doc.Profile.SameAs(target)) return;
+        try { Run(ProfileOps.Convert(d.Doc, target)); }
+        catch (NotSupportedException ex) { ShowNotice(ex.Message); }
     }
 
     private void CmdOpen()
     {
-        if (!ConfirmDiscard()) return;
-        var dlg = new OpenFileDialog { Filter = OpenFilter, Title = "Open a project or an image" };
-        if (dlg.ShowDialog(this) == true) OpenFile(dlg.FileName);
+        var dlg = new OpenFileDialog { Filter = OpenFilter, Title = "Open projects or images", Multiselect = true };
+        if (dlg.ShowDialog(this) == true) foreach (var f in dlg.FileNames) OpenFile(f);
     }
 
     private void OpenFile(string path)
     {
+        // Already open: just show it.
+        var full = Path.GetFullPath(path);
+        if (_docs.FirstOrDefault(o => string.Equals(o.Doc.ProjectPath ?? o.Doc.ImagePath, full, StringComparison.OrdinalIgnoreCase)) is { } open)
+        {
+            SwitchTo(open);
+            return;
+        }
         try
         {
             if (Path.GetExtension(path).Equals(ProjectFile.Extension, StringComparison.OrdinalIgnoreCase))
-                SetDocument(ProjectFile.Load(path), []);
+                ApplyOpenedProfilePolicy(AddDocument(ProjectFile.Load(path), []));
             else
             {
                 var loaded = ImageFiles.Load(path);
-                SetDocument(loaded.Document, loaded.Notes);
+                ApplyOpenedProfilePolicy(AddDocument(loaded.Document, loaded.Notes));
             }
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             MessageBox.Show(this, ex.Message, "Couldn't open that file", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-    }
-
-    private void SetDocument(Document doc, IReadOnlyList<string> notes, bool dirty = false)
-    {
-        var old = _canvas.Document;
-        try { _canvas.SetDocument(doc); }
-        catch (NotSupportedException ex)
-        {
-            MessageBox.Show(this, ex.Message, "Canvas too large", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-        if (old.Id != doc.Id) _recovery.Discard(old.Id); // the old document was saved or deliberately discarded
-        _savedRevision = dirty ? -1 : doc.History.Revision;
-        _autosavedRevision = doc.History.Revision;
-        StatusMessage.Text = string.Join("  ", notes);
-        OnDocumentEdited();
     }
 
     // ------------------------------------------------------------------ save
@@ -147,12 +223,12 @@ public partial class MainWindow
                     "Save failed", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            if (doc == _canvas.Document)
+            if (Find(doc) is { } open)   // still open (perhaps in another tab by now)
             {
                 doc.ProjectPath = target;
-                _savedRevision = revision;
+                open.SavedRevision = revision;
                 _recovery.Discard(doc.Id);
-                ForgetRecovered();
+                ForgetRecovered(open);
             }
             StatusMessage.Text = $"Saved {Path.GetFileName(target)}";
             OnDocumentEdited();
@@ -205,30 +281,35 @@ public partial class MainWindow
 
     // ------------------------------------------------------------------ autosave & recovery
 
+    /// <summary>Every two minutes: each open picture with unsaved changes since its last autosave is autosaved.</summary>
     private void Autosave()
     {
-        var doc = _canvas.Document;
-        long rev = doc.History.Revision;
-        if (rev == _autosavedRevision || !IsDirty || !_saving.IsCompleted) return;
-        var snap = ProjectSnapshot.Of(doc);
-        string? project = doc.ProjectPath;
-        string title = doc.Title;
-        _autosavedRevision = rev;
-        _saving = Task.Run(() => _recovery.Autosave(snap, project, title)).ContinueWith(t => Dispatcher.Invoke(() =>
+        if (!_saving.IsCompleted) return;
+        foreach (var d in _docs)
         {
-            if (t.Exception != null) { _autosavedRevision = -1; StatusMessage.Text = "Autosave failed: " + t.Exception.InnerException?.Message; }
-            else ForgetRecovered();
-        }));
+            long rev = d.Doc.History.Revision;
+            if (rev == d.AutosavedRevision || !d.IsDirty) continue;
+            var snap = ProjectSnapshot.Of(d.Doc);
+            string? project = d.Doc.ProjectPath;
+            string title = d.Doc.Title;
+            d.AutosavedRevision = rev;
+            var open = d;
+            _saving = _saving.ContinueWith(_ => _recovery.Autosave(snap, project, title), TaskScheduler.Default).ContinueWith(t => Dispatcher.Invoke(() =>
+            {
+                if (t.Exception != null) { open.AutosavedRevision = -1; StatusMessage.Text = "Autosave failed: " + t.Exception.InnerException?.Message; }
+                else ForgetRecovered(open);
+            }));
+        }
     }
 
-    private void ForgetRecovered()
+    private static void ForgetRecovered(OpenDocument d)
     {
-        if (_recoveredFrom == null) return;
-        Recovery.Delete(_recoveredFrom);
-        _recoveredFrom = null;
+        if (d.RecoveredFrom == null) return;
+        Recovery.Delete(d.RecoveredFrom);
+        d.RecoveredFrom = null;
     }
 
-    /// <summary>At start-up: offer work left behind by a BadPIX that crashed (newest first).</summary>
+    /// <summary>At start-up: offer work left behind by a BadPIX that crashed (newest first), each in its own tab.</summary>
     private void OfferRecovery()
     {
         List<RecoveryCandidate> found;
@@ -246,10 +327,7 @@ public partial class MainWindow
             {
                 var doc = ProjectFile.Load(c.AutosavePath);
                 doc.ProjectPath = c.ProjectPath;       // Save goes back to the real project, not the autosave
-                SetDocument(doc, [$"Recovered \"{c.Title}\" — save it to keep it."], dirty: true);
-                _recoveredFrom = c.AutosavePath;
-                _recovering = true;
-                return; // one document at a time (for now); the others wait for next start
+                if (AddDocument(doc, [$"Recovered \"{c.Title}\" — save it to keep it."], dirty: true) is { } d) d.RecoveredFrom = c.AutosavePath;
             }
             catch (Exception ex)
             {
@@ -260,8 +338,9 @@ public partial class MainWindow
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (!ConfirmDiscard()) { e.Cancel = true; return; }
+        foreach (var d in _docs.Where(d => d.IsDirty).ToList())
+            if (!ConfirmDiscard(d)) { e.Cancel = true; return; }
         _saving.Wait(TimeSpan.FromSeconds(30)); // let a save in progress finish
-        _recovery.Discard(_canvas.Document.Id);
+        foreach (var d in _docs) _recovery.Discard(d.Doc.Id);
     }
 }

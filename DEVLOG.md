@@ -164,3 +164,23 @@ dictating), so the strokes themselves rest on the GPU-vs-CPU tests for now.
 **Bloopers:** a test called the canvas grain "seamy" because the weave jumps at every thread, the tile edge included
 (the fair test: the edge jumps no more than anything inside does). And Windows keeps refusing to let a test window come
 to the front while Tom works; the trick is to minimise and restore it.
+
+## #16 · 2026-12-04 · "Closer to the concept art"
+
+**Built:** a round of the concept mockup. Document tabs above the canvas (several pictures open at once, each with its
+own view and autosave; Ctrl+Tab, Ctrl+W, middle click closes; the empty start picture is replaced by the first file
+you open). A bar under the canvas: zoom with presets, fit, 100 %, rotate, mirror, and the picture's size, depth and
+colour profile (click it to convert or assign). Navigator (the whole picture with the visible part outlined, turned
+with a rotated view; click or drag to go there, slider to zoom) and Histogram panels. A changeable accent colour
+(BadPIX red by default, BadCUT purple one click away, or any hex). And a proper Settings window (Edit › Settings,
+Ctrl+,): sections on the left, a search over all of them, every change applied and saved at once. Only settings that
+really work: autosave interval, undo memory, accent, reset layout, colour-correct the screen, profile for new
+pictures, what to do with pictures in another colour space, Move picks layers, Windows Ink/WinTab, pressure response
+(soft/normal/firm), and every shortcut (click, press the new keys; Backspace removes, Esc keeps; reset all). Shortcut
+files now hold only what you changed, so new built-in shortcuts still arrive. Our own mip-map shader replaces
+Direct3D's, which on some drivers filled only the first layer of the composite (the navigator's small picture came out
+blank there). 175 tests.
+**Not yet checked by hand:** Tom's screen was locked when the test copy started, so this round rests on tests for now
+(the navigator's picture read from the GPU, every Settings section has rows, search finds pressure under Pen and undo
+under General, shortcuts save and reset). Clicking through tabs, footer and Settings is the first thing next time.
+**Blooper:** Sage's first try at the Settings window got cut off mid-way; "Try again" was the whole bug report.
