@@ -50,7 +50,7 @@ public class ImagingTests
     public void Jpeg_is_flattened_on_white_and_close_to_the_original()
     {
         var doc = Document.CreateBlank(64, 64, null);
-        doc.Layer.Set(new TileKey(0, 0), TileData.Solid(0, 0, 255, 128)); // half-transparent red
+        doc.ActiveLayer.Tiles.Set(new TileKey(0, 0), TileData.Solid(0, 0, 255, 128)); // half-transparent red
         string path = Temp(".jpg");
         try
         {

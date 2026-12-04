@@ -14,6 +14,7 @@ public sealed class CanvasRenderer : IDisposable
 {
     public GpuDevice Gpu { get; }
     internal ID3D11ComputeShader DabShader { get; }
+    internal ID3D11ComputeShader CompositeShader { get; }
     internal ID3D11VertexShader FullScreen { get; }
     internal ID3D11PixelShader MergeShader { get; }
     internal ID3D11PixelShader DisplayShader { get; }
@@ -21,6 +22,7 @@ public sealed class CanvasRenderer : IDisposable
     internal ID3D11Buffer DabConstants { get; }
     internal ID3D11Buffer MergeConstants { get; }
     internal ID3D11Buffer DisplayConstants { get; }
+    internal ID3D11Buffer CompositeConstants { get; }
 
     public CanvasRenderer(GpuDevice gpu)
     {
@@ -28,6 +30,7 @@ public sealed class CanvasRenderer : IDisposable
         string src = LoadShaderSource();
         var d = gpu.Device;
         DabShader = d.CreateComputeShader(Compile(src, "CSDab", "cs_5_0"));
+        CompositeShader = d.CreateComputeShader(Compile(src, "CSComposite", "cs_5_0"));
         FullScreen = d.CreateVertexShader(Compile(src, "VSFull", "vs_5_0"));
         MergeShader = d.CreatePixelShader(Compile(src, "PSMerge", "ps_5_0"));
         DisplayShader = d.CreatePixelShader(Compile(src, "PSDisplay", "ps_5_0"));
@@ -35,6 +38,7 @@ public sealed class CanvasRenderer : IDisposable
         DabConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<DabCB>(), BindFlags.ConstantBuffer));
         MergeConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<MergeCB>(), BindFlags.ConstantBuffer));
         DisplayConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<DisplayCB>(), BindFlags.ConstantBuffer));
+        CompositeConstants = d.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<CompositeCB>(), BindFlags.ConstantBuffer));
     }
 
     private static string LoadShaderSource()
@@ -51,7 +55,7 @@ public sealed class CanvasRenderer : IDisposable
 
     public void Dispose()
     {
-        DabShader.Dispose(); FullScreen.Dispose(); MergeShader.Dispose(); DisplayShader.Dispose();
+        DabShader.Dispose(); CompositeShader.Dispose(); CompositeConstants.Dispose(); FullScreen.Dispose(); MergeShader.Dispose(); DisplayShader.Dispose();
         Trilinear.Dispose(); DabConstants.Dispose(); MergeConstants.Dispose(); DisplayConstants.Dispose();
     }
 }
@@ -70,7 +74,22 @@ internal struct DabCB
 internal struct MergeCB
 {
     public float R, G, B, Opacity;
-    public uint Slice, Mode, Pad0, Pad1;
+    public uint MaskSlice, Mode, LockAlpha, Pad;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct CompositeCB
+{
+    public uint TilesX; public int DocW, DocH; public uint LayerCount;
+    public uint StrokeLayer, StrokeMode; public float StrokeOpacity; public uint Pad;
+    public float StrokeR, StrokeG, StrokeB, StrokeA;
+}
+
+/// <summary>Matches struct LayerInfo in the shader.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct LayerInfoGpu
+{
+    public uint IndOffset; public float Opacity; public uint Blend, Flags;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -78,9 +97,8 @@ internal struct DisplayCB
 {
     public float M11, M12, M21, M22;
     public float M31, M32, Zoom, Lod;
-    public float StrokeR, StrokeG, StrokeB, StrokeOpacity;
     public uint TilesX, TilesY; public int DocW, DocH;
-    public uint StrokeActive, StrokeMode, Nearest, Pad;
+    public uint Nearest, Pad0, Pad1, Pad2;
     public float CursorX, CursorY, CursorRadius, CursorVisible;
     public float WorkR, WorkG, WorkB, WorkA;
 }

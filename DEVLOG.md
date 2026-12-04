@@ -33,3 +33,14 @@ acts as a mouse over panels and the canvas reads raw `WM_POINTER`. Found with a 
 **Blooper:** a synthetic-pen test tool used different screen coordinates than assumed, landed on Tom's other monitor
 and started an Explorer copy of a folder into `docs/`. The partial copy was deleted, the original was untouched,
 and test tools no longer run on the live desktop.
+
+## #5 · 2026-12-04 · "Layers, and never losing your work"
+
+**Built:** layers (opacity, 13 blend modes, hide, rename, lock transparency/pixels, add/duplicate/delete/reorder/merge
+down, all undoable), a Layers panel with thumbnails, the `.badpix` project file (atomic saves, backups, refuses files from
+a newer BadPIX), background saving, autosave every two minutes and crash recovery. GPU compositing of all layers in a
+compute shader, every blend mode checked against the CPU reference. 52 tests.
+**Checked by hand:** layers, Difference blending, opacity undo as one step, save → reopen, and a deliberate crash →
+"Recover unsaved work?" → the stroke came back.
+**Blooper:** the test save dialog ignored the typed path and saved `Untitled.badpix` onto Tom's Desktop. Moved away
+again; the typing went through the clipboard, so Tom's clipboard may have been replaced.

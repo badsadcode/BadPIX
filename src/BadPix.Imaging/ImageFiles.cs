@@ -52,8 +52,8 @@ public static class ImageFiles
         BitmapSource src = frame.Format == PixelFormats.Bgra32 ? frame : new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
         var px = new byte[w * h * 4];
         src.CopyPixels(px, w * 4, 0);
-        var doc = Document.FromBgra(w, h, px);
-        doc.FilePath = path;
+        var doc = Document.FromBgra(w, h, px, Path.GetFileNameWithoutExtension(path));
+        doc.ImagePath = path;
         return new LoadedImage(doc, notes);
     }
 
@@ -61,7 +61,11 @@ public static class ImageFiles
     /// Writes the canvas to a new image file. The format comes from the extension. JPEG and BMP have no transparency: those
     /// are flattened onto white. Writes to a temporary file first and only replaces <paramref name="path"/> when done.
     /// </summary>
-    public static void Export(Document doc, string path, int jpegQuality = 92)
+    public static void Export(Document doc, string path, int jpegQuality = 92) =>
+        Export(doc.Width, doc.Height, doc.ToBgra(), path, jpegQuality);
+
+    /// <summary>Writes an already composited image (BGRA8 straight alpha) to a new file.</summary>
+    public static void Export(int width, int height, byte[] bgra, string path, int jpegQuality = 92)
     {
         string ext = Path.GetExtension(path).ToLowerInvariant();
         BitmapEncoder encoder = ext switch
@@ -73,9 +77,9 @@ public static class ImageFiles
             _ => throw new NotSupportedException($"BadPIX can't export '{ext}' files yet. Use PNG, JPEG, TIFF or BMP."),
         };
         bool flatten = encoder is JpegBitmapEncoder or BmpBitmapEncoder;
-        var px = doc.ToBgra();
+        var px = flatten ? (byte[])bgra.Clone() : bgra;
         if (flatten) FlattenOnWhite(px);
-        var bmp = BitmapSource.Create(doc.Width, doc.Height, 96, 96, flatten ? PixelFormats.Bgr32 : PixelFormats.Bgra32, null, px, doc.Width * 4);
+        var bmp = BitmapSource.Create(width, height, 96, 96, flatten ? PixelFormats.Bgr32 : PixelFormats.Bgra32, null, px, width * 4);
         encoder.Frames.Add(BitmapFrame.Create(bmp));
 
         string full = Path.GetFullPath(path);

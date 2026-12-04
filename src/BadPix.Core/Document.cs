@@ -1,13 +1,15 @@
 namespace BadPix.Core;
 
 /// <summary>
-/// An image being edited. Increment 1 has exactly one raster layer in BGRA8; layers, groups, masks and higher bit depths
-/// arrive in increment 2 (docs/ARCHITECTURE.md §13). The model is plain data: no GPU or UI references in here.
+/// An image being edited: a stack of raster layers, bottom first (increment 2a: BGRA8, no groups or masks yet).
+/// The model is plain data: no GPU or UI references in here.
 /// </summary>
 public sealed class Document
 {
     /// <summary>Largest canvas edge we accept. Bigger than any camera, small enough to fail early instead of mysteriously.</summary>
     public const int MaxEdge = 30000;
+
+    private readonly List<Layer> _layers = [];
 
     public Document(int width, int height)
     {
@@ -18,32 +20,76 @@ public sealed class Document
         History = new History();
     }
 
+    /// <summary>Stable identity (autosave files are named after it).</summary>
+    public Guid Id { get; init; } = Guid.NewGuid();
     public int Width { get; }
     public int Height { get; }
     public int TilesX => Tile.CountFor(Width);
     public int TilesY => Tile.CountFor(Height);
 
-    /// <summary>The single raster layer (increment 1).</summary>
-    public TileSet Layer { get; } = new();
+    /// <summary>The layers, bottom first.</summary>
+    public IReadOnlyList<Layer> Layers => _layers;
+
+    /// <summary>The layer brushes paint on. Never null while the document has layers.</summary>
+    public Layer ActiveLayer
+    {
+        get => _active ?? _layers[^1];
+        set
+        {
+            if (!_layers.Contains(value)) throw new ArgumentException("That layer isn't in this document.");
+            _active = value;
+            ActiveLayerChanged?.Invoke();
+        }
+    }
+    private Layer? _active;
+
+    public event Action? ActiveLayerChanged;
 
     public History History { get; }
 
-    /// <summary>File this document was opened from or last exported to (null for a new one).</summary>
-    public string? FilePath { get; set; }
-    public string Title => FilePath != null ? Path.GetFileName(FilePath) : "Untitled";
+    /// <summary>The .badpix file this document lives in (null until saved).</summary>
+    public string? ProjectPath { get; set; }
+    /// <summary>The image file it was opened from or last exported to (for the export dialog's suggestions).</summary>
+    public string? ImagePath { get; set; }
+    public string Title => Path.GetFileName(ProjectPath ?? ImagePath) is { Length: > 0 } n ? n : "Untitled";
 
     public bool Contains(TileKey k) => k.X >= 0 && k.Y >= 0 && k.X < TilesX && k.Y < TilesY;
 
-    /// <summary>A new canvas filled with an opaque colour, or transparent when <paramref name="fill"/> is null.</summary>
+    public int IndexOf(Layer l) => _layers.IndexOf(l);
+
+    // ------------------------------------------------------------------ structure (used by LayerOps and undo)
+
+    public LayerStackState CaptureStack() => new(_layers.Select(LayerState.Of).ToList(), ActiveLayer.Id);
+
+    public void RestoreStack(LayerStackState s)
+    {
+        _layers.Clear();
+        foreach (var ls in s.Layers) { ls.ApplyTo(ls.Layer); _layers.Add(ls.Layer); }
+        _active = _layers.FirstOrDefault(l => l.Id == s.ActiveId) ?? _layers.LastOrDefault();
+        ActiveLayerChanged?.Invoke();
+    }
+
+    /// <summary>Adds a layer without recording history (building documents, loading files).</summary>
+    public void AddLayerRaw(Layer l, int? index = null)
+    {
+        _layers.Insert(index ?? _layers.Count, l);
+        _active ??= l;
+    }
+
+    // ------------------------------------------------------------------ creation & pixels
+
+    /// <summary>A new canvas with one layer: filled with an opaque colour, or transparent when <paramref name="fill"/> is null.</summary>
     public static Document CreateBlank(int width, int height, (byte R, byte G, byte B)? fill)
     {
         var doc = new Document(width, height);
+        var layer = new Layer(fill != null ? "Background" : "Layer 1");
         if (fill is { } c)
         {
             for (int ty = 0; ty < doc.TilesY; ty++)
             for (int tx = 0; tx < doc.TilesX; tx++)
-                doc.Layer.Set(new TileKey(tx, ty), FilledTile(doc, tx, ty, c));
+                layer.Tiles.Set(new TileKey(tx, ty), FilledTile(doc, tx, ty, c));
         }
+        doc.AddLayerRaw(layer);
         return doc;
     }
 
@@ -62,11 +108,37 @@ public sealed class Document
         return TileData.Wrap(px);
     }
 
-    /// <summary>Copies the whole canvas into one BGRA8 straight-alpha buffer (for export and tests).</summary>
-    public byte[] ToBgra()
+    /// <summary>Builds a one-layer document from a BGRA8 straight-alpha buffer (for import).</summary>
+    public static Document FromBgra(int width, int height, ReadOnlySpan<byte> bgra, string layerName = "Layer 1")
     {
-        var dst = new byte[(long)Width * Height * 4 <= int.MaxValue ? Width * Height * 4 : throw new InvalidOperationException("Image too large for a single buffer.")];
-        foreach (var (key, tile) in Layer.Tiles)
+        var doc = new Document(width, height);
+        var layer = new Layer(layerName);
+        LayerFromBgra(layer.Tiles, width, height, bgra);
+        doc.AddLayerRaw(layer);
+        return doc;
+    }
+
+    public static void LayerFromBgra(TileSet tiles, int width, int height, ReadOnlySpan<byte> bgra)
+    {
+        if (bgra.Length != width * height * 4) throw new ArgumentException("Buffer size doesn't match the image size.", nameof(bgra));
+        int tilesX = Tile.CountFor(width), tilesY = Tile.CountFor(height);
+        for (int ty = 0; ty < tilesY; ty++)
+        for (int tx = 0; tx < tilesX; tx++)
+        {
+            int x0 = tx * Tile.Size, y0 = ty * Tile.Size;
+            int w = Math.Min(Tile.Size, width - x0), h = Math.Min(Tile.Size, height - y0);
+            var px = new byte[Tile.ByteCount];
+            for (int y = 0; y < h; y++)
+                bgra.Slice(((y0 + y) * width + x0) * 4, w * 4).CopyTo(px.AsSpan(y * Tile.Stride, w * 4));
+            tiles.Set(new TileKey(tx, ty), TileData.Wrap(px));
+        }
+    }
+
+    /// <summary>One layer's pixels as a single BGRA8 straight-alpha buffer.</summary>
+    public byte[] LayerToBgra(Layer layer)
+    {
+        var dst = new byte[CheckedBufferSize()];
+        foreach (var (key, tile) in layer.Tiles.Tiles)
         {
             int x0 = key.X * Tile.Size, y0 = key.Y * Tile.Size;
             int w = Math.Min(Tile.Size, Width - x0), h = Math.Min(Tile.Size, Height - y0);
@@ -78,32 +150,26 @@ public sealed class Document
         return dst;
     }
 
-    /// <summary>Builds a document from a BGRA8 straight-alpha buffer (for import).</summary>
-    public static Document FromBgra(int width, int height, ReadOnlySpan<byte> bgra)
-    {
-        if (bgra.Length != width * height * 4) throw new ArgumentException("Buffer size doesn't match the image size.", nameof(bgra));
-        var doc = new Document(width, height);
-        for (int ty = 0; ty < doc.TilesY; ty++)
-        for (int tx = 0; tx < doc.TilesX; tx++)
-        {
-            int x0 = tx * Tile.Size, y0 = ty * Tile.Size;
-            int w = Math.Min(Tile.Size, width - x0), h = Math.Min(Tile.Size, height - y0);
-            var px = new byte[Tile.ByteCount];
-            for (int y = 0; y < h; y++)
-                bgra.Slice(((y0 + y) * width + x0) * 4, w * 4).CopyTo(px.AsSpan(y * Tile.Stride, w * 4));
-            doc.Layer.Set(new TileKey(tx, ty), TileData.Wrap(px));
-        }
-        return doc;
-    }
+    /// <summary>The visible image (all layers composited) as one BGRA8 straight-alpha buffer, by the CPU reference.</summary>
+    public byte[] ToBgra() => ReferenceCompositor.Composite(this);
 
-    /// <summary>The straight-alpha BGRA pixel at document coordinates, or transparent outside the canvas.</summary>
-    public (byte B, byte G, byte R, byte A) PixelAt(int x, int y)
+    internal int CheckedBufferSize() =>
+        (long)Width * Height * 4 <= int.MaxValue ? Width * Height * 4 : throw new InvalidOperationException("Image too large for a single buffer.");
+
+    /// <summary>A layer's straight-alpha BGRA pixel, or transparent outside the canvas.</summary>
+    public static (byte B, byte G, byte R, byte A) PixelOf(Layer layer, int x, int y)
     {
-        if (x < 0 || y < 0 || x >= Width || y >= Height) return default;
-        var tile = Layer.Get(new TileKey(x / Tile.Size, y / Tile.Size));
+        var tile = layer.Tiles.Get(new TileKey(x / Tile.Size, y / Tile.Size));
         if (tile == null) return default;
         int i = (y % Tile.Size) * Tile.Stride + (x % Tile.Size) * 4;
         var p = tile.Pixels;
         return (p[i], p[i + 1], p[i + 2], p[i + 3]);
+    }
+
+    /// <summary>The visible (composited) straight-alpha BGRA pixel at document coordinates.</summary>
+    public (byte B, byte G, byte R, byte A) PixelAt(int x, int y)
+    {
+        if (x < 0 || y < 0 || x >= Width || y >= Height) return default;
+        return ReferenceCompositor.Pixel(this, x, y);
     }
 }

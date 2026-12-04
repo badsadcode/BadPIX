@@ -93,13 +93,29 @@
                 <MenuItem Header="_File">
                     <MenuItem Header="_New…" InputGestureText="Ctrl+N" Click="New_Click"/>
                     <MenuItem Header="_Open…" InputGestureText="Ctrl+O" Click="Open_Click"/>
-                    <MenuItem Header="_Export…" InputGestureText="Ctrl+Shift+E" Click="Export_Click"/>
+                    <MenuItem Header="_Save" InputGestureText="Ctrl+S" Click="Save_Click"/>
+                    <MenuItem Header="Save _as…" InputGestureText="Ctrl+Shift+S" Click="SaveAs_Click"/>
+                    <Separator/>
+                    <MenuItem Header="_Export image…" InputGestureText="Ctrl+Shift+E" Click="Export_Click"/>
                     <Separator/>
                     <MenuItem Header="E_xit" Click="Exit_Click"/>
                 </MenuItem>
                 <MenuItem Header="_Edit">
                     <MenuItem x:Name="UndoItem" Header="_Undo" InputGestureText="Ctrl+Z" Click="Undo_Click"/>
                     <MenuItem x:Name="RedoItem" Header="_Redo" InputGestureText="Ctrl+Shift+Z" Click="Redo_Click"/>
+                </MenuItem>
+                <MenuItem Header="_Layer">
+                    <MenuItem Header="_New layer" InputGestureText="Ctrl+Shift+N" Click="LayerNew_Click"/>
+                    <MenuItem Header="_Duplicate layer" InputGestureText="Ctrl+J" Click="LayerDuplicate_Click"/>
+                    <MenuItem Header="De_lete layer" Click="LayerDelete_Click"/>
+                    <Separator/>
+                    <MenuItem Header="_Merge down" InputGestureText="Ctrl+E" Click="LayerMerge_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Move _up" InputGestureText="Ctrl+]" Click="LayerUp_Click"/>
+                    <MenuItem Header="Move do_wn" InputGestureText="Ctrl+[" Click="LayerDown_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Select layer _above" InputGestureText="Alt+]" Click="LayerSelectUp_Click"/>
+                    <MenuItem Header="Select layer _below" InputGestureText="Alt+[" Click="LayerSelectDown_Click"/>
                 </MenuItem>
                 <MenuItem Header="_View">
                     <MenuItem Header="_Fit on screen" InputGestureText="Ctrl+0" Click="Fit_Click"/>
@@ -174,7 +190,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="56"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="268"/>
+                <ColumnDefinition Width="300"/>
             </Grid.ColumnDefinitions>
 
             <!-- tools -->
@@ -199,9 +215,14 @@
                         <local:ColorPicker x:Name="Picker"/>
 
                         <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,18,0,14"/>
-                        <TextBlock Text="PEN DIAGNOSTICS" Style="{StaticResource PanelTitle}"/>
+                        <TextBlock Text="LAYERS" Style="{StaticResource PanelTitle}"/>
+                        <local:LayersPanel x:Name="Layers"/>
+
+                        <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,18,0,10"/>
+                        <Expander x:Name="DiagExpander" Header="PEN DIAGNOSTICS" Foreground="{StaticResource TextDim}" FontSize="12" FontWeight="SemiBold">
+                        <StackPanel Margin="0,8,0,0" TextElement.FontWeight="Normal" TextElement.Foreground="{StaticResource Text}">
                         <TextBlock Text="Move or press your pen on the canvas. Everything here is what the device really reports."
-                                   Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" Margin="0,0,0,10" FontSize="12"/>
+                                   Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" Margin="0,0,0,10" FontSize="12" FontWeight="Normal"/>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -239,6 +260,8 @@
                             <TextBlock Grid.Row="10" Text="WinTab" Style="{StaticResource DiagKey}"/>
                             <TextBlock Grid.Row="10" Grid.Column="1" x:Name="DiagWinTab" Style="{StaticResource DiagVal}" Text="—" FontFamily="{StaticResource UiFont}"/>
                         </Grid>
+                        </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

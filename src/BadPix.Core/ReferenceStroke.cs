@@ -4,7 +4,7 @@ namespace BadPix.Core;
 /// The CPU reference implementation of a brush stroke: plain, slow, obviously correct C#. The app paints on the GPU;
 /// tests check that the GPU result matches this one (docs/ARCHITECTURE.md §12).
 /// </summary>
-public sealed class ReferenceStroke(Document doc, BrushSettings brush)
+public sealed class ReferenceStroke(Document doc, Layer layer, BrushSettings brush)
 {
     private readonly Dictionary<TileKey, float[]> _mask = [];
 
@@ -28,15 +28,16 @@ public sealed class ReferenceStroke(Document doc, BrushSettings brush)
         }
     }
 
+    public ReferenceStroke(Document doc, BrushSettings brush) : this(doc, doc.ActiveLayer, brush) { }
+
     /// <summary>Merges the stroke into the layer and returns the undo step.</summary>
     public HistoryStep Commit(string label)
     {
-        var before = new Dictionary<TileKey, TileData?>();
-        var after = new Dictionary<TileKey, TileData?>();
+        var changes = new List<TileChange>();
         var (cr, cg, cb) = (brush.Color.R / 255f, brush.Color.G / 255f, brush.Color.B / 255f);
         foreach (var (key, mask) in _mask)
         {
-            var old = doc.Layer.Get(key);
+            var old = layer.Tiles.Get(key);
             var px = new byte[Tile.ByteCount];
             old?.Pixels.CopyTo(px);
             for (int i = 0; i < mask.Length; i++)
@@ -44,14 +45,12 @@ public sealed class ReferenceStroke(Document doc, BrushSettings brush)
                 float sa = mask[i] * brush.Opacity;
                 if (sa <= 0) continue;
                 int o = i * 4;
-                var (r, g, b, a) = BrushMath.Merge(px[o + 2] / 255f, px[o + 1] / 255f, px[o] / 255f, px[o + 3] / 255f, sa, brush.Mode, cr, cg, cb);
+                var (r, g, b, a) = BrushMath.Merge(px[o + 2] / 255f, px[o + 1] / 255f, px[o] / 255f, px[o + 3] / 255f, sa, brush.Mode, cr, cg, cb, layer.LockAlpha);
                 px[o] = BrushMath.ToByte(b); px[o + 1] = BrushMath.ToByte(g); px[o + 2] = BrushMath.ToByte(r); px[o + 3] = BrushMath.ToByte(a);
             }
-            var tile = TileData.Wrap(px);
-            before[key] = old;
-            doc.Layer.Set(key, tile);
-            after[key] = doc.Layer.Get(key);
+            layer.Tiles.Set(key, TileData.Wrap(px));
+            changes.Add(new TileChange(layer, key, old, layer.Tiles.Get(key)));
         }
-        return new HistoryStep(label, before, after);
+        return new HistoryStep(label, changes);
     }
 }

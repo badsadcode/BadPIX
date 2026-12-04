@@ -83,7 +83,7 @@ No phone? No problem. BadPIX works perfectly fine without it.
 | Stage | What it means | Status |
 |---|---|---|
 | 1. The canvas | Open a picture, paint on it with pressure, zoom, undo | 🎨 First version works |
-| 2. Layers | Stack things, hide things, save your work | ⏳ Planned |
+| 2. Layers | Stack things, hide things, save your work | 🎨 Layers & saving work · groups and masks next |
 | 3. Selections & tweaks | Cut out, move, rotate, adjust colours | ⏳ Planned |
 | 4. Colour that's correct | Same colours on every screen and every export | ⏳ Planned |
 | 5. Everything else | Photo magic, fancy brushes, text, game art, the phone app | 🌱 Growing |
@@ -94,13 +94,15 @@ No phone? No problem. BadPIX works perfectly fine without it.
 |---|---|
 | 🖌️ Painting | Round brush and eraser with size, opacity, flow, hardness, smoothing; pen pressure for size and/or flow; the pen's eraser end erases |
 | ✋ Moving around | Zoom at the cursor, pan, rotate and mirror the view, fit and 100 % |
-| ↩️ Undo | Undo and redo every stroke |
+| 🥞 Layers | Add, duplicate, delete, reorder, hide, rename; opacity; 13 blend modes (multiply, screen, overlay…); lock transparency or pixels; merge down |
+| 💾 Saving | Save your work as a `.badpix` project with all its layers; autosave every two minutes; if BadPIX crashes, it offers your work back next time |
+| ↩️ Undo | Undo and redo every stroke and every layer change |
 | 🎨 Colour | Colour square, hue strip, hex code, recent colours, pick a colour from the picture (Alt or right-click) |
 | 📂 Files | Open PNG, JPEG, TIFF, BMP, GIF, WebP and anything else Windows can read; export PNG, JPEG, TIFF, BMP |
 | 🖊️ Pen check | A diagnostics panel that shows what your pen really reports (pressure, tilt, samples per second) |
 
-**Not yet (and not faked):** layers, saving projects (export a PNG for now, it keeps everything), 16-bit editing,
-colour management, selections, text, the phone app, autosave. WinTab support exists but hasn't met a real WinTab
+**Not yet (and not faked):** layer groups and masks, 16-bit editing, colour management, selections, text, the phone
+app. WinTab support exists but hasn't met a real WinTab
 driver yet.
 
 ![Concept art of BadPIX](docs/concept-mockup.webp)

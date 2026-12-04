@@ -61,19 +61,19 @@ public class CoreTests
     public void Undo_and_redo_restore_exactly_the_touched_tiles()
     {
         var doc = Document.CreateBlank(600, 300, (255, 255, 255));
-        var untouched = doc.Layer.Get(new TileKey(2, 1));
+        var untouched = doc.ActiveLayer.Tiles.Get(new TileKey(2, 1));
         var stroke = new ReferenceStroke(doc, new BrushSettings { Size = 10, Color = (0, 0, 0) });
         stroke.Apply(new Dab(100, 100, 5, 1, 1));
         var step = stroke.Commit("Brush");
         doc.History.Push(step);
         Assert.Equal(0, doc.PixelAt(100, 100).R);
 
-        doc.History.Undo(doc.Layer.Set);
+        doc.History.Undo(new DocumentHistoryTarget(doc));
         Assert.Equal(255, doc.PixelAt(100, 100).R);
-        Assert.Same(untouched, doc.Layer.Get(new TileKey(2, 1)));
-        Assert.Single(step.After); // one tile touched, one tile stored
+        Assert.Same(untouched, doc.ActiveLayer.Tiles.Get(new TileKey(2, 1)));
+        Assert.Single(step.Tiles); // one tile touched, one tile stored
 
-        doc.History.Redo(doc.Layer.Set);
+        doc.History.Redo(new DocumentHistoryTarget(doc));
         Assert.Equal(0, doc.PixelAt(100, 100).R);
     }
 
@@ -96,9 +96,9 @@ public class CoreTests
     public void Transparent_tiles_are_not_stored()
     {
         var doc = Document.CreateBlank(1000, 1000, null);
-        Assert.Equal(0, doc.Layer.Count);
-        doc.Layer.Set(new TileKey(0, 0), TileData.Solid(1, 2, 3, 0));
-        Assert.Equal(0, doc.Layer.Count);
+        Assert.Equal(0, doc.ActiveLayer.Tiles.Count);
+        doc.ActiveLayer.Tiles.Set(new TileKey(0, 0), TileData.Solid(1, 2, 3, 0));
+        Assert.Equal(0, doc.ActiveLayer.Tiles.Count);
     }
 
     [Fact]
@@ -106,7 +106,7 @@ public class CoreTests
     {
         var doc = Document.CreateBlank(300, 300, (255, 0, 0));
         Assert.Equal(255, doc.PixelAt(299, 299).A);
-        var edge = doc.Layer.Get(new TileKey(1, 1))!.Pixels;
+        var edge = doc.ActiveLayer.Tiles.Get(new TileKey(1, 1))!.Pixels;
         Assert.Equal(0, edge[(50 * Tile.Size + 50) * 4 + 3]); // pixel (306, 306): outside
     }
 
@@ -117,7 +117,7 @@ public class CoreTests
         var px = new byte[513 * 257 * 4];
         rnd.NextBytes(px);
         var doc = Document.FromBgra(513, 257, px);
-        Assert.Equal(px, doc.ToBgra());
+        Assert.Equal(px, doc.LayerToBgra(doc.ActiveLayer));
     }
 
     [Fact]

@@ -1,23 +1,54 @@
 namespace BadPix.Core;
 
-/// <summary>
-/// One undoable step: which tiles changed, what they were before and what they became. Tiles are immutable and shared,
-/// so a step costs only the tiles it touched (docs/ARCHITECTURE.md §5.4). Null = transparent (no tile).
-/// </summary>
-public sealed class HistoryStep(string label, IReadOnlyDictionary<TileKey, TileData?> before, IReadOnlyDictionary<TileKey, TileData?> after)
-{
-    public string Label { get; } = label;
-    public IReadOnlyDictionary<TileKey, TileData?> Before { get; } = before;
-    public IReadOnlyDictionary<TileKey, TileData?> After { get; } = after;
+/// <summary>A changed tile of a layer: what it was and what it became (null = transparent, no tile).</summary>
+public readonly record struct TileChange(Layer Layer, TileKey Key, TileData? Before, TileData? After);
 
-    /// <summary>Approximate memory this step keeps alive (tiles may also be shared with the layer or other steps).</summary>
-    public long Bytes => (Before.Values.Count(t => t != null) + After.Values.Count(t => t != null)) * (long)Tile.ByteCount;
+/// <summary>
+/// One undoable step: changed tiles (any layers) and/or a change to the layer stack (added, removed, reordered layers,
+/// changed properties). Tiles are immutable and shared, so a step costs only the tiles it touched (ARCHITECTURE.md §5.4).
+/// </summary>
+public sealed class HistoryStep
+{
+    public HistoryStep(string label, IReadOnlyList<TileChange>? tiles = null, LayerStackState? stackBefore = null, LayerStackState? stackAfter = null)
+    {
+        Label = label;
+        Tiles = tiles ?? [];
+        StackBefore = stackBefore;
+        StackAfter = stackAfter;
+    }
+
+    public string Label { get; }
+    public IReadOnlyList<TileChange> Tiles { get; private set; }
+    public LayerStackState? StackBefore { get; }
+    public LayerStackState? StackAfter { get; private set; }
+    /// <summary>Steps with the same key pushed in a row (e.g. dragging an opacity slider) merge into one.</summary>
+    public string? MergeKey { get; init; }
+    internal DateTime PushedUtc { get; set; }
+    /// <summary>Identifies the document state right after this step (see <see cref="History.Revision"/>).</summary>
+    internal long Id { get; set; }
+
+    public bool IsEmpty => Tiles.Count == 0 && StackAfter == null;
+
+    /// <summary>Approximate memory this step keeps alive (tiles may also be shared with layers or other steps).</summary>
+    public long Bytes => Tiles.Sum(t => (t.Before != null ? 1L : 0) + (t.After != null ? 1L : 0)) * Tile.ByteCount;
+
+    internal void Absorb(HistoryStep later)
+    {
+        StackAfter = later.StackAfter ?? StackAfter;
+        if (later.Tiles.Count > 0) Tiles = [.. Tiles, .. later.Tiles];
+    }
+}
+
+/// <summary>What undo and redo change: the document, plus anything that mirrors it (the GPU copy).</summary>
+public interface IHistoryTarget
+{
+    void SetTile(Layer layer, TileKey key, TileData? tile);
+    void RestoreStack(LayerStackState state);
 }
 
 /// <summary>
-/// Undo/redo for pixel edits. The budget is in bytes, not steps (a stroke over the whole canvas and a dot cost very
-/// different amounts); the oldest steps are dropped first. Applying a step is the caller's job via the callback, so the
-/// GPU copy can be updated at the same time as the layer.
+/// Undo/redo. The budget is in bytes, not steps (a stroke over the whole canvas and a dot cost very different amounts);
+/// the oldest steps are dropped first.
 /// </summary>
 public sealed class History
 {
@@ -33,49 +64,75 @@ public sealed class History
     public int UndoCount => _undo.Count;
     public long UsedBytes { get; private set; }
 
-    /// <summary>Changes on every edit, undo and redo.</summary>
-    public long Revision { get; private set; }
+    /// <summary>
+    /// Identifies the current document state: changes on every edit, and undoing back to an earlier state gives that
+    /// state's revision again (so "unsaved changes" is exact after undo/redo).
+    /// </summary>
+    public long Revision => _undo.Last?.Value.Id ?? 0;
+    private long _nextRevision = 1;
+
+    /// <summary>How long consecutive steps with the same <see cref="HistoryStep.MergeKey"/> keep merging.</summary>
+    public static readonly TimeSpan MergeWindow = TimeSpan.FromSeconds(2);
 
     public event Action? Changed;
 
-    /// <summary>Records a step that has already been applied to the layer.</summary>
+    /// <summary>Records a step that has already been applied to the document.</summary>
     public void Push(HistoryStep step)
     {
-        if (step.After.Count == 0) return;
-        _undo.AddLast(step);
-        UsedBytes += step.Bytes;
+        if (step.IsEmpty) return;
         foreach (var s in _redo) UsedBytes -= s.Bytes;
         _redo.Clear();
+        var now = DateTime.UtcNow;
+        if (step.MergeKey != null && _undo.Last?.Value is { } last && last.MergeKey == step.MergeKey && now - last.PushedUtc < MergeWindow)
+        {
+            UsedBytes -= last.Bytes;
+            last.Absorb(step);
+            last.PushedUtc = now;
+            last.Id = _nextRevision++;
+            UsedBytes += last.Bytes;
+        }
+        else
+        {
+            step.PushedUtc = now;
+            step.Id = _nextRevision++;
+            _undo.AddLast(step);
+            UsedBytes += step.Bytes;
+        }
         while (UsedBytes > BudgetBytes && _undo.Count > 1)
         {
             UsedBytes -= _undo.First!.Value.Bytes;
             _undo.RemoveFirst();
         }
-        Revision++;
         Changed?.Invoke();
     }
 
-    /// <summary>Puts the "before" tiles of the last step back through <paramref name="apply"/>. Returns the step, or null.</summary>
-    public HistoryStep? Undo(Action<TileKey, TileData?> apply)
+    public HistoryStep? Undo(IHistoryTarget target)
     {
         if (_undo.Last is not { } node) return null;
         _undo.RemoveLast();
         var step = node.Value;
-        foreach (var (k, t) in step.Before) apply(k, t);
+        if (step.StackBefore != null) target.RestoreStack(step.StackBefore);
+        for (int i = step.Tiles.Count - 1; i >= 0; i--) target.SetTile(step.Tiles[i].Layer, step.Tiles[i].Key, step.Tiles[i].Before);
+        step.PushedUtc = DateTime.MinValue; // never merge into a step that was undone and redone
         _redo.Push(step);
-        Revision++;
         Changed?.Invoke();
         return step;
     }
 
-    /// <summary>Re-applies the "after" tiles of the last undone step.</summary>
-    public HistoryStep? Redo(Action<TileKey, TileData?> apply)
+    public HistoryStep? Redo(IHistoryTarget target)
     {
         if (!_redo.TryPop(out var step)) return null;
-        foreach (var (k, t) in step.After) apply(k, t);
+        if (step.StackAfter != null) target.RestoreStack(step.StackAfter);
+        foreach (var t in step.Tiles) target.SetTile(t.Layer, t.Key, t.After);
         _undo.AddLast(step);
-        Revision++;
         Changed?.Invoke();
         return step;
     }
+}
+
+/// <summary>Undo/redo straight onto a document (no GPU): tests, tools.</summary>
+public sealed class DocumentHistoryTarget(Document doc) : IHistoryTarget
+{
+    public void SetTile(Layer layer, TileKey key, TileData? tile) => layer.Tiles.Set(key, tile);
+    public void RestoreStack(LayerStackState state) => doc.RestoreStack(state);
 }

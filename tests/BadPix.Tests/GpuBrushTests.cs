@@ -40,9 +40,10 @@ public class GpuBrushTests
         if (!warp && dev.IsSoftware) return Paint(make, brush, gpu: false, warp); // no real GPU here: nothing to compare
         using var renderer = new CanvasRenderer(dev);
         using var g = new DocumentGpu(renderer, doc);
-        g.BeginStroke(brush);
+        g.BeginStroke(brush, doc.ActiveLayer);
         g.AddDabs(dabs);
-        foreach (var (k, px) in g.CommitStroke()) doc.Layer.Set(k, TileData.Wrap(px));
+        var (layer, tiles) = g.CommitStroke();
+        foreach (var (k, px) in tiles) layer!.Tiles.Set(k, TileData.Wrap(px));
         return doc;
     }
 
@@ -100,9 +101,9 @@ public class GpuBrushTests
         using var dev = GpuDevice.TryCreate(out var reason, forceWarp: true) ?? throw new InvalidOperationException(reason);
         using var renderer = new CanvasRenderer(dev);
         using var g = new DocumentGpu(renderer, doc);
-        g.BeginStroke(new BrushSettings { Size = 80, Color = (255, 0, 0) });
+        g.BeginStroke(new BrushSettings { Size = 80, Color = (255, 0, 0) }, doc.ActiveLayer);
         g.AddDabs([new Dab(295, 50, 40, 1, 1)]);
-        var tiles = g.CommitStroke();
+        var tiles = g.CommitStroke().Tiles;
         var px = tiles[new TileKey(1, 0)];
         int outside = 0;
         for (int y = 0; y < Tile.Size; y++)

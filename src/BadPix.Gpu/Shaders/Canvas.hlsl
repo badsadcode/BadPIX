@@ -1,6 +1,7 @@
 // BadPIX canvas shaders: brush dabs, stroke merge, and the canvas display.
 //
-// Layer pixels live in a Texture2DArray, one slice per 256x256 tile, slice = ty * tilesX + tx.
+// Layer tiles live in a shared pool of texture-array "pages"; the composite of all layers lives in a full-grid
+// Texture2DArray, one slice per 256x256 tile, slice = ty * tilesX + tx.
 // Colours are straight (not premultiplied) alpha, blended on the stored sRGB-encoded values ("Encoded" blend space).
 // The brush maths MUST stay identical to BadPix.Core/Brush.cs (BrushMath): tests compare GPU against that CPU reference.
 
@@ -18,15 +19,64 @@ float Coverage(float dist, float radius, float hardness)
     return edge * (1 - s * s * (3 - 2 * s));
 }
 
-// Straight-alpha merge of a stroke into a pixel. mode 0 = paint, 1 = erase.
-float4 Merge(float4 dst, float strokeAlpha, uint mode, float3 color)
+// Straight-alpha merge of a stroke into a pixel. mode 0 = paint, 1 = erase. lockAlpha keeps the pixel's transparency.
+float4 Merge(float4 dst, float strokeAlpha, uint mode, float3 color, bool lockAlpha)
 {
     if (strokeAlpha <= 0) return dst;
+    if (lockAlpha)
+    {
+        if (mode == 1 || dst.a <= 0) return dst;
+        return float4(dst.rgb + (color - dst.rgb) * strokeAlpha, dst.a);
+    }
     if (mode == 1) return float4(dst.rgb, dst.a * (1 - strokeAlpha));
     float outA = strokeAlpha + dst.a * (1 - strokeAlpha);
     if (outA <= 0) return 0;
     float k = dst.a * (1 - strokeAlpha);
     return float4((color * strokeAlpha + dst.rgb * k) / outA, outA);
+}
+
+// ---------------------------------------------------------------- blend modes (mirror of BadPix.Core/Blend.cs, W3C)
+
+float HardLightC(float cb, float cs) { return cs <= 0.5 ? cb * 2 * cs : (cb + (2 * cs - 1) - cb * (2 * cs - 1)); }
+
+float SoftLightC(float cb, float cs)
+{
+    if (cs <= 0.5) return cb - (1 - 2 * cs) * cb * (1 - cb);
+    float d = cb <= 0.25 ? ((16 * cb - 12) * cb + 4) * cb : sqrt(cb);
+    return cb + (2 * cs - 1) * (d - cb);
+}
+
+float BlendC(uint m, float cb, float cs)
+{
+    switch (m)
+    {
+        case 1: return cb * cs;                                   // multiply
+        case 2: return cb + cs - cb * cs;                         // screen
+        case 3: return HardLightC(cs, cb);                        // overlay
+        case 4: return min(cb, cs);                               // darken
+        case 5: return max(cb, cs);                               // lighten
+        case 6: return cb <= 0 ? 0 : (cs >= 1 ? 1 : min(1, cb / (1 - cs)));       // colour dodge
+        case 7: return cb >= 1 ? 1 : (cs <= 0 ? 0 : 1 - min(1, (1 - cb) / cs));   // colour burn
+        case 8: return HardLightC(cb, cs);                        // hard light
+        case 9: return SoftLightC(cb, cs);                        // soft light
+        case 10: return abs(cb - cs);                             // difference
+        case 11: return cb + cs - 2 * cb * cs;                    // exclusion
+        case 12: return min(1, cb + cs);                          // add
+        default: return cs;                                       // normal
+    }
+}
+
+// Source over backdrop, both straight alpha, with blend mode and opacity (BlendMath.Over).
+float4 Over(float4 b, float4 s, uint mode, float opacity)
+{
+    float sa = s.a * opacity;
+    if (sa <= 0) return b;
+    float3 mixed = float3(BlendC(mode, b.r, s.r), BlendC(mode, b.g, s.g), BlendC(mode, b.b, s.b));
+    float3 cs = (1 - b.a) * s.rgb + b.a * mixed;
+    float oa = sa + b.a * (1 - sa);
+    if (oa <= 0) return 0;
+    float k = b.a * (1 - sa);
+    return float4((cs * sa + b.rgb * k) / oa, oa);
 }
 
 // ---------------------------------------------------------------- dab: accumulate one dab into the stroke mask
@@ -76,9 +126,10 @@ VSOut VSFull(uint id : SV_VertexID)
 cbuffer MergeConstants : register(b0)
 {
     float4 MergeColor;    // rgb = brush colour, a = stroke opacity
-    uint   MergeSlice;
+    uint   MergeMaskSlice; // the tile's index in the full-grid stroke mask
     uint   MergeMode;
-    uint2  MergePad;
+    uint   MergeLockAlpha;
+    uint   MergePad;
 };
 
 Texture2D<float4>      OldTile  : register(t0);
@@ -88,8 +139,91 @@ float4 PSMerge(VSOut i) : SV_Target
 {
     int2 p = (int2)i.pos.xy;
     float4 dst = OldTile.Load(int3(p, 0));
-    float sa = MaskIn.Load(int4(p, MergeSlice, 0)) * MergeColor.a;
-    return Merge(dst, sa, MergeMode, MergeColor.rgb);
+    float sa = MaskIn.Load(int4(p, MergeMaskSlice, 0)) * MergeColor.a;
+    return Merge(dst, sa, MergeMode, MergeColor.rgb, MergeLockAlpha != 0);
+}
+
+// ---------------------------------------------------------------- composite: all layers of a tile -> composite tile
+//
+// Layer tiles live in "pages" (texture arrays of PAGE slots). Each layer has an indirection table (tile index ->
+// slot + 1, 0 = empty) inside one buffer. One thread per pixel walks the layers bottom to top.
+
+#define PAGE 512
+
+struct LayerInfo
+{
+    uint  IndOffset;   // where this layer's indirection table starts
+    float Opacity;
+    uint  Blend;
+    uint  Flags;       // 1 = visible, 2 = alpha locked
+};
+
+cbuffer CompositeConstants : register(b0)
+{
+    uint   CTilesX;
+    int    CDocW;
+    int    CDocH;
+    uint   CLayerCount;
+    uint   CStrokeLayer;   // index of the layer being painted, or 0xFFFFFFFF
+    uint   CStrokeMode;
+    float  CStrokeOpacity;
+    uint   CPad;
+    float4 CStrokeColor;
+};
+
+StructuredBuffer<uint>      TileList   : register(t0);
+StructuredBuffer<uint>      Indirect   : register(t1);
+StructuredBuffer<LayerInfo> LayerInfos : register(t2);
+Texture2DArray<float>       CMask      : register(t3);
+Texture2DArray<float4> Page0 : register(t4);
+Texture2DArray<float4> Page1 : register(t5);
+Texture2DArray<float4> Page2 : register(t6);
+Texture2DArray<float4> Page3 : register(t7);
+Texture2DArray<float4> Page4 : register(t8);
+Texture2DArray<float4> Page5 : register(t9);
+Texture2DArray<float4> Page6 : register(t10);
+Texture2DArray<float4> Page7 : register(t11);
+RWTexture2DArray<unorm float4> CompositeOut : register(u0);
+
+float4 LoadSlot(uint slot, int2 p)
+{
+    int4 at = int4(p, slot % PAGE, 0);
+    switch (slot / PAGE)
+    {
+        case 0: return Page0.Load(at);
+        case 1: return Page1.Load(at);
+        case 2: return Page2.Load(at);
+        case 3: return Page3.Load(at);
+        case 4: return Page4.Load(at);
+        case 5: return Page5.Load(at);
+        case 6: return Page6.Load(at);
+        case 7: return Page7.Load(at);
+    }
+    return 0;
+}
+
+[numthreads(8, 8, 1)]
+void CSComposite(uint3 id : SV_DispatchThreadID)
+{
+    uint tile = TileList[id.z];
+    int2 local = (int2)id.xy;
+    int2 p = int2(tile % CTilesX, tile / CTilesX) * TILE + local;
+    float4 acc = 0;
+    if (p.x < CDocW && p.y < CDocH)
+    {
+        for (uint i = 0; i < CLayerCount; i++)
+        {
+            LayerInfo L = LayerInfos[i];
+            if ((L.Flags & 1) == 0) continue;
+            uint slot = Indirect[L.IndOffset + tile];
+            float4 c = slot != 0 ? LoadSlot(slot - 1, local) : float4(0, 0, 0, 0);
+            if (i == CStrokeLayer)
+                c = Merge(c, CMask.Load(int4(local, tile, 0)) * CStrokeOpacity, CStrokeMode, CStrokeColor.rgb, (L.Flags & 2) != 0);
+            if (c.a <= 0) continue;
+            acc = Over(acc, c, L.Blend, L.Opacity);
+        }
+    }
+    CompositeOut[uint3(local, tile)] = acc;
 }
 
 // ---------------------------------------------------------------- display: document -> window
@@ -98,34 +232,26 @@ cbuffer DisplayConstants : register(b0)
 {
     float4 ScreenToDocA;  // M11 M12 M21 M22 (System.Numerics row-vector convention)
     float4 ScreenToDocB;  // M31 M32, zoom, mip level for zoomed-out views
-    float4 StrokeColor;   // rgb, a = stroke opacity
     uint   TilesX;
     uint   TilesY;
     int    DocW;
     int    DocH;
-    uint   StrokeActive;
-    uint   StrokeMode;
     uint   Nearest;       // 1 = crisp pixels (high zoom)
-    uint   DispPad;
+    uint3  DispPad;
     float4 Cursor;        // x, y (window pixels), radius (window pixels), visible
     float4 Workspace;     // colour around the canvas
 };
 
-Texture2DArray<float4> Layer      : register(t0);
-Texture2DArray<float>  StrokeMask : register(t1);
-SamplerState           Trilinear  : register(s0);
+Texture2DArray<float4> Composite : register(t0);
+SamplerState           Trilinear : register(s0);
 
 uint SliceOf(int2 p) { return ((uint)p.y / TILE) * TilesX + (uint)p.x / TILE; }
 
-// One document texel with the live stroke merged in, premultiplied for filtering.
+// One composited texel, premultiplied for filtering.
 float4 Texel(int2 p)
 {
     p = clamp(p, int2(0, 0), int2(DocW - 1, DocH - 1));
-    uint slice = SliceOf(p);
-    int2 local = p % TILE;
-    float4 c = Layer.Load(int4(local, slice, 0));
-    if (StrokeActive != 0)
-        c = Merge(c, StrokeMask.Load(int4(local, slice, 0)) * StrokeColor.a, StrokeMode, StrokeColor.rgb);
+    float4 c = Composite.Load(int4(p % TILE, SliceOf(p), 0));
     return float4(c.rgb * c.a, c.a);
 }
 
@@ -157,13 +283,10 @@ float4 PSDisplay(VSOut i) : SV_Target
         }
         else
         {
-            // Zoomed out: the tile's mipmaps (the live stroke is shown at full resolution until it is committed).
+            // Zoomed out: the composite's mipmaps.
             int2 p = (int2)floor(doc);
-            uint slice = SliceOf(p);
             float2 uv = (doc - (float2)(p / TILE * TILE)) / TILE;
-            float4 c = Layer.SampleLevel(Trilinear, float3(uv, slice), ScreenToDocB.w);
-            if (StrokeActive != 0)
-                c = Merge(c, StrokeMask.Load(int4(p % TILE, slice, 0)) * StrokeColor.a, StrokeMode, StrokeColor.rgb);
+            float4 c = Composite.SampleLevel(Trilinear, float3(uv, SliceOf(p)), ScreenToDocB.w);
             pm = float4(c.rgb * c.a, c.a);
         }
         rgb = pm.rgb + checker * (1 - pm.a);

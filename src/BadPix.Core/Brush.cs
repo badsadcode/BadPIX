@@ -56,11 +56,18 @@ public static class BrushMath
 
     /// <summary>
     /// Merges a stroke into a straight-alpha pixel (components 0..1). Blending happens on the stored (sRGB-encoded) values,
-    /// the "Encoded" blend space of ARCHITECTURE.md §5.3.
+    /// the "Encoded" blend space of ARCHITECTURE.md §5.3. With <paramref name="lockAlpha"/> the pixel keeps its
+    /// transparency: paint only recolours what is there, and the eraser does nothing.
     /// </summary>
-    public static (float R, float G, float B, float A) Merge(float r, float g, float b, float a, float strokeAlpha, BrushMode mode, float cr, float cg, float cb)
+    public static (float R, float G, float B, float A) Merge(float r, float g, float b, float a, float strokeAlpha, BrushMode mode,
+        float cr, float cg, float cb, bool lockAlpha = false)
     {
         if (strokeAlpha <= 0) return (r, g, b, a);
+        if (lockAlpha)
+        {
+            if (mode == BrushMode.Erase || a <= 0) return (r, g, b, a);
+            return (r + (cr - r) * strokeAlpha, g + (cg - g) * strokeAlpha, b + (cb - b) * strokeAlpha, a);
+        }
         if (mode == BrushMode.Erase) return (r, g, b, a * (1 - strokeAlpha));
         float outA = strokeAlpha + a * (1 - strokeAlpha);
         if (outA <= 0) return (0, 0, 0, 0);

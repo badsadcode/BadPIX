@@ -12,7 +12,7 @@ public enum CanvasTool { Brush, Eraser, Hand, Rotate, Eyedropper }
 /// Turns canvas input into edits and view changes: painting, erasing, panning, rotating, zooming, colour picking.
 /// Owns the document's GPU copy and keeps it in step with the CPU tiles (the truth: undo, export).
 /// </summary>
-public sealed class CanvasController : ICanvasInput, IDisposable
+public sealed class CanvasController : ICanvasInput, IHistoryTarget, IDisposable
 {
     private readonly CanvasHost _host;
     private readonly CanvasRenderer _renderer;
@@ -63,6 +63,10 @@ public sealed class CanvasController : ICanvasInput, IDisposable
     public event Action? PointerMoved;
     public event Action? DocumentEdited;
     public event Action<(byte R, byte G, byte B)>? ColorPicked;
+    /// <summary>Layers were added, removed, reordered or changed (name, visibility, opacity, blend, locks, active layer).</summary>
+    public event Action? LayersChanged;
+    /// <summary>Something the user should know, e.g. why a stroke didn't start ("this layer is hidden").</summary>
+    public event Action<string>? Notice;
 
     public void SetDocument(Document doc)
     {
@@ -71,6 +75,7 @@ public sealed class CanvasController : ICanvasInput, IDisposable
         Document = doc;
         _gpu = new DocumentGpu(_renderer, doc);
         Fit();
+        LayersChanged?.Invoke();
         DocumentEdited?.Invoke();
     }
 
@@ -95,19 +100,57 @@ public sealed class CanvasController : ICanvasInput, IDisposable
     public bool Undo() => ApplyHistory(Document.History.Undo);
     public bool Redo() => ApplyHistory(Document.History.Redo);
 
-    private bool ApplyHistory(Func<Action<TileKey, TileData?>, HistoryStep?> op)
+    private bool ApplyHistory(Func<IHistoryTarget, HistoryStep?> op)
     {
         if (_drag == Drag.Stroke) return false;
-        var step = op((k, t) =>
-        {
-            Document.Layer.Set(k, t);
-            _gpu!.Upload(k, Document.Layer.Get(k));
-        });
+        var step = op(this);
         if (step == null) return false;
+        if (step.StackBefore != null) { _gpu!.SyncLayers(); LayersChanged?.Invoke(); }
         _host.Invalidate();
         DocumentEdited?.Invoke();
         return true;
     }
+
+    // Undo/redo come through here, so the GPU copy changes together with the document.
+    void IHistoryTarget.SetTile(Layer layer, TileKey key, TileData? tile)
+    {
+        layer.Tiles.Set(key, tile);
+        _gpu!.Upload(layer, key, layer.Tiles.Get(key));
+    }
+
+    void IHistoryTarget.RestoreStack(LayerStackState state) => Document.RestoreStack(state);
+
+    // ------------------------------------------------------------------ layer commands
+
+    /// <summary>Applies a layer edit (a <see cref="LayerOps"/> call), records it, and refreshes the GPU copy.</summary>
+    public bool Apply(HistoryStep? step)
+    {
+        if (step == null) return false;
+        Document.History.Push(step);
+        foreach (var t in step.Tiles) _gpu!.Upload(t.Layer, t.Key, t.Layer.Tiles.Get(t.Key));
+        _gpu!.SyncLayers();
+        _host.Invalidate();
+        LayersChanged?.Invoke();
+        DocumentEdited?.Invoke();
+        return true;
+    }
+
+    public void SelectLayer(Layer layer)
+    {
+        if (_drag == Drag.Stroke || Document.ActiveLayer == layer) return;
+        Document.ActiveLayer = layer;
+        LayersChanged?.Invoke();
+    }
+
+    /// <summary>Selects the layer above (+1) or below (−1) the active one.</summary>
+    public void SelectRelative(int delta)
+    {
+        int i = Document.IndexOf(Document.ActiveLayer) + delta;
+        if (i >= 0 && i < Document.Layers.Count) SelectLayer(Document.Layers[i]);
+    }
+
+    /// <summary>The full composited image (BGRA8 straight alpha) from the GPU: for export and project previews.</summary>
+    public byte[] ReadComposite() => _gpu!.ReadComposite();
 
     public void CancelStroke()
     {
@@ -135,12 +178,17 @@ public sealed class CanvasController : ICanvasInput, IDisposable
         switch (tool)
         {
             case CanvasTool.Brush or CanvasTool.Eraser:
+            {
+                var layer = Document.ActiveLayer;
+                if (!layer.Visible) { Notice?.Invoke($"\"{layer.Name}\" is hidden: show it to paint on it."); break; }
+                if (layer.LockPixels) { Notice?.Invoke($"\"{layer.Name}\" is locked: unlock it to paint on it."); break; }
                 _drag = Drag.Stroke;
                 var brush = Brush with { Mode = tool == CanvasTool.Eraser ? BrushMode.Erase : BrushMode.Paint };
                 _stroke = new StrokeBuilder(brush);
-                _gpu!.BeginStroke(brush);
+                _gpu!.BeginStroke(brush, layer);
                 AddToStroke(s);
                 break;
+            }
             case CanvasTool.Hand: _drag = Drag.Pan; break;
             case CanvasTool.Rotate: _drag = Drag.Rotate; break;
             case CanvasTool.Eyedropper: _drag = Drag.Pick; Pick(p); break;
@@ -175,7 +223,8 @@ public sealed class CanvasController : ICanvasInput, IDisposable
         if (_drag == Drag.Stroke)
         {
             AddToStroke(s);
-            Commit();
+            try { Commit(); }
+            catch (GpuTileBudgetException ex) { _gpu!.CancelStroke(); Notice?.Invoke(ex.Message); }
         }
         _drag = Drag.None;
         _stroke = null;
@@ -209,16 +258,18 @@ public sealed class CanvasController : ICanvasInput, IDisposable
     private void Commit()
     {
         long t0 = Stopwatch.GetTimestamp();
-        var tiles = _gpu!.CommitStroke();
-        var before = new Dictionary<TileKey, TileData?>();
-        var after = new Dictionary<TileKey, TileData?>();
+        var (layer, tiles) = _gpu!.CommitStroke();
+        if (layer == null || tiles.Count == 0) return;
+        var changes = new List<TileChange>();
         foreach (var (k, px) in tiles)
         {
-            before[k] = Document.Layer.Get(k);
-            Document.Layer.Set(k, TileData.Wrap(px));
-            after[k] = Document.Layer.Get(k);
+            var before = layer.Tiles.Get(k);
+            layer.Tiles.Set(k, TileData.Wrap(px));
+            var after = layer.Tiles.Get(k);
+            if (after == null) _gpu.Upload(layer, k, null); // erased to nothing: free the GPU slot
+            changes.Add(new TileChange(layer, k, before, after));
         }
-        Document.History.Push(new HistoryStep(_stroke?.Brush.Mode == BrushMode.Erase ? "Eraser" : "Brush", before, after));
+        Document.History.Push(new HistoryStep(_stroke?.Brush.Mode == BrushMode.Erase ? "Eraser" : "Brush", changes));
         LastCommitMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
         DocumentEdited?.Invoke();
     }

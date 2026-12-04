@@ -48,6 +48,11 @@ public partial class MainWindow : Window
         _canvas.ViewChanged += UpdateStatus;
         _canvas.PointerMoved += UpdateStatus;
         _canvas.DocumentEdited += OnDocumentEdited;
+        _canvas.Notice += ShowNotice;
+        Layers.Attach(_canvas);
+        Layers.Notice += ShowNotice;
+        _canvas.DocumentEdited += Layers.RefreshActiveThumbnail;
+        WireFiles();
         _host.RawSample += OnRawSample;
         _diagTimer.Tick += (_, _) => UpdateDiagnostics();
         _diagTimer.Start();
@@ -66,7 +71,7 @@ public partial class MainWindow : Window
         PreviewKeyUp += OnKeyUp;
         Deactivated += (_, _) => _canvas.TemporaryTool = null;
         Closing += OnClosing;
-        Closed += (_, _) => { _canvas.Dispose(); _renderer.Dispose(); _gpu.Dispose(); };
+        Closed += (_, _) => { _canvas.Dispose(); _renderer.Dispose(); _gpu.Dispose(); _recovery.Dispose(); };
         Loaded += (_, _) =>
         {
             if (InputTrace.Enabled)
@@ -83,7 +88,8 @@ public partial class MainWindow : Window
                 PreviewStylusDown += (_, e) => InputTrace.Write("wpf", $"PreviewStylusDown on {e.OriginalSource.GetType().Name}");
                 StatusMessage.Text = "Input trace on: " + InputTrace.LogPath;
             }
-            if (openPath != null) OpenFile(openPath);
+            OfferRecovery();
+            if (openPath != null && !_recovering) OpenFile(openPath);
             OnDocumentEdited();
         };
     }
@@ -154,7 +160,7 @@ public partial class MainWindow : Window
         if (e.OriginalSource is TextBox) return; // typing a hex colour
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var mods = Keyboard.Modifiers;
-        bool ctrl = mods.HasFlag(ModifierKeys.Control), shift = mods.HasFlag(ModifierKeys.Shift);
+        bool ctrl = mods.HasFlag(ModifierKeys.Control), shift = mods.HasFlag(ModifierKeys.Shift), alt = mods.HasFlag(ModifierKeys.Alt);
 
         // Held keys: temporary tools.
         if (key == Key.Space && !ctrl) { if (!e.IsRepeat) _canvas.TemporaryTool = CanvasTool.Hand; e.Handled = true; return; }
@@ -166,9 +172,18 @@ public partial class MainWindow : Window
         {
             case Key.Z when ctrl && shift: case Key.Y when ctrl: _canvas.Redo(); break;
             case Key.Z when ctrl: _canvas.Undo(); break;
-            case Key.N when ctrl: New_Click(this, e); break;
+            case Key.N when ctrl && !shift: New_Click(this, e); break;
             case Key.O when ctrl: Open_Click(this, e); break;
-            case Key.E when ctrl && shift: case Key.S when ctrl && shift: Export_Click(this, e); break;
+            case Key.E when ctrl && shift: Export_Click(this, e); break;
+            case Key.S when ctrl && shift: SaveAs_Click(this, e); break;
+            case Key.S when ctrl: Save_Click(this, e); break;
+            case Key.N when ctrl && shift: _canvas.Apply(LayerOps.Add(_canvas.Document)); break;
+            case Key.J when ctrl: _canvas.Apply(LayerOps.Duplicate(_canvas.Document)); break;
+            case Key.E when ctrl: LayerMerge_Click(this, e); break;
+            case Key.OemCloseBrackets when ctrl: _canvas.Apply(LayerOps.Move(_canvas.Document, +1)); break;
+            case Key.OemOpenBrackets when ctrl: _canvas.Apply(LayerOps.Move(_canvas.Document, -1)); break;
+            case Key.OemCloseBrackets when alt: _canvas.SelectRelative(+1); break;
+            case Key.OemOpenBrackets when alt: _canvas.SelectRelative(-1); break;
             case Key.D0 or Key.NumPad0 when ctrl: _canvas.Fit(); break;
             case Key.D1 or Key.NumPad1 when ctrl: _canvas.ActualPixels(); break;
             case Key.OemPlus or Key.Add when ctrl: _canvas.ZoomBy(1.25); break;
@@ -208,7 +223,7 @@ public partial class MainWindow : Window
         bool dirty = doc.History.Revision != _savedRevision;
         Title = $"{(dirty ? "● " : "")}{doc.Title} — BadPIX";   // still used by the taskbar and Alt+Tab
         TitleText.Text = $"{(dirty ? "● " : "")}{doc.Title}";
-        StatusDoc.Text = $"{doc.Width} × {doc.Height} px · 8-bit RGBA";
+        StatusDoc.Text = $"{doc.Width} × {doc.Height} px · 8-bit RGBA · {doc.Layers.Count} layer{(doc.Layers.Count == 1 ? "" : "s")}";
         UndoItem.Header = doc.History.UndoLabel is { } u ? $"_Undo {u}" : "_Undo";
         RedoItem.Header = doc.History.RedoLabel is { } r ? $"_Redo {r}" : "_Redo";
         UndoItem.IsEnabled = doc.History.CanUndo;
@@ -258,95 +273,25 @@ public partial class MainWindow : Window
         DiagRotation.Text = s.Caps.HasFlag(InputCaps.Rotation) ? $"{s.Rotation:0}°" : "not reported";
     }
 
-    // ------------------------------------------------------------------ files
-
-    private bool ConfirmDiscard()
-    {
-        if (_canvas.Document.History.Revision == _savedRevision) return true;
-        var r = MessageBox.Show(this, $"\"{_canvas.Document.Title}\" has changes that haven't been exported. Export them first?",
-            "BadPIX", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-        if (r == MessageBoxResult.Cancel) return false;
-        return r == MessageBoxResult.No || ExportWithDialog();
-    }
-
-    private void New_Click(object sender, RoutedEventArgs e)
-    {
-        if (!ConfirmDiscard()) return;
-        var dlg = new NewDocumentWindow { Owner = this };
-        if (dlg.ShowDialog() != true) return;
-        SetDocument(Document.CreateBlank(dlg.PixelWidth, dlg.PixelHeight, dlg.Transparent ? null : (255, 255, 255)), []);
-    }
-
-    private void Open_Click(object sender, RoutedEventArgs e)
-    {
-        if (!ConfirmDiscard()) return;
-        var dlg = new OpenFileDialog { Filter = ImageFiles.OpenFilter, Title = "Open an image" };
-        if (dlg.ShowDialog(this) == true) OpenFile(dlg.FileName);
-    }
-
-    private void OpenFile(string path)
-    {
-        try
-        {
-            var loaded = ImageFiles.Load(path);
-            SetDocument(loaded.Document, loaded.Notes);
-        }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            MessageBox.Show(this, ex.Message, "Couldn't open the image", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-    }
-
-    private void SetDocument(Document doc, IReadOnlyList<string> notes)
-    {
-        try { _canvas.SetDocument(doc); }
-        catch (NotSupportedException ex)
-        {
-            MessageBox.Show(this, ex.Message, "Canvas too large", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-        _savedRevision = doc.History.Revision;
-        StatusMessage.Text = string.Join("  ", notes);
-        OnDocumentEdited();
-    }
-
-    private void Export_Click(object sender, RoutedEventArgs e) => ExportWithDialog();
-
-    private bool ExportWithDialog()
-    {
-        var doc = _canvas.Document;
-        var dlg = new SaveFileDialog
-        {
-            Filter = ImageFiles.ExportFilter, Title = "Export image",
-            FileName = Path.GetFileNameWithoutExtension(doc.FilePath ?? "Untitled") + ".png",
-            InitialDirectory = doc.FilePath != null ? Path.GetDirectoryName(doc.FilePath) : null,
-        };
-        if (dlg.ShowDialog(this) != true) return false;
-        try
-        {
-            ImageFiles.Export(doc, dlg.FileName);
-            doc.FilePath = dlg.FileName;
-            _savedRevision = doc.History.Revision;
-            StatusMessage.Text = $"Exported {Path.GetFileName(dlg.FileName)}" +
-                (Path.GetExtension(dlg.FileName).ToLowerInvariant() is ".jpg" or ".jpeg" or ".bmp" ? " (flattened on white: this format has no transparency)" : "");
-            OnDocumentEdited();
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            MessageBox.Show(this, ex.Message, "Couldn't export", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        }
-    }
-
-    private void OnClosing(object? sender, CancelEventArgs e)
-    {
-        if (!ConfirmDiscard()) e.Cancel = true;
-    }
-
     // ------------------------------------------------------------------ menu handlers
 
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+    private void LayerNew_Click(object sender, RoutedEventArgs e) => _canvas.Apply(LayerOps.Add(_canvas.Document));
+    private void LayerDuplicate_Click(object sender, RoutedEventArgs e) => _canvas.Apply(LayerOps.Duplicate(_canvas.Document));
+    private void LayerDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canvas.Apply(LayerOps.Delete(_canvas.Document))) ShowNotice("An image always keeps at least one layer.");
+    }
+    private void LayerMerge_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canvas.Apply(LayerOps.MergeDown(_canvas.Document))) ShowNotice("Merge down needs a visible layer below a visible active layer.");
+    }
+    private void LayerUp_Click(object sender, RoutedEventArgs e) => _canvas.Apply(LayerOps.Move(_canvas.Document, +1));
+    private void LayerDown_Click(object sender, RoutedEventArgs e) => _canvas.Apply(LayerOps.Move(_canvas.Document, -1));
+    private void LayerSelectUp_Click(object sender, RoutedEventArgs e) => _canvas.SelectRelative(+1);
+    private void LayerSelectDown_Click(object sender, RoutedEventArgs e) => _canvas.SelectRelative(-1);
+
+    private void ShowNotice(string text) => StatusMessage.Text = text;
     private void Undo_Click(object sender, RoutedEventArgs e) => _canvas.Undo();
     private void Redo_Click(object sender, RoutedEventArgs e) => _canvas.Redo();
     private void Fit_Click(object sender, RoutedEventArgs e) => _canvas.Fit();
@@ -380,7 +325,9 @@ public partial class MainWindow : Window
         "Wheel  zoom at cursor        Shift+wheel  rotate        middle mouse  move the view\n" +
         "Ctrl+0  fit        Ctrl+1  100 %        4 / 6  rotate 15°        5  reset rotation        M  mirror view\n" +
         "Ctrl+Z  undo        Ctrl+Shift+Z / Ctrl+Y  redo\n" +
-        "Ctrl+N  new        Ctrl+O  open        Ctrl+Shift+E  export",
+        "Ctrl+Shift+N  new layer        Ctrl+J  duplicate layer        Ctrl+E  merge down\n" +
+        "Ctrl+[  ]  move layer        Alt+[  ]  select layer below / above\n" +
+        "Ctrl+N  new        Ctrl+O  open        Ctrl+S  save        Ctrl+Shift+S  save as        Ctrl+Shift+E  export",
         "Keyboard shortcuts", MessageBoxButton.OK, MessageBoxImage.None);
 
     private void About_Click(object sender, RoutedEventArgs e) => MessageBox.Show(this,

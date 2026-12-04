@@ -474,3 +474,20 @@ Differences from the plan, on purpose and temporary:
 * **Input trace for diagnosing input bugs:** run with `BADPIX_TRACE_INPUT=1` and every pointer/mouse message, the
   mouse capture and the foreground window go to `%TEMP%adpix-input.log`.
 * Pen tested by automation with a mouse only so far; real pen measurements go into `PERFORMANCE.md`.
+
+## Implementation status (increment 2a: layers and saving, 2026-12-04)
+
+Built: raster layers with opacity, 13 W3C blend modes, visibility, alpha/pixel locks, add/duplicate/delete/reorder/
+merge-down, all undoable (`HistoryStep` now carries tile changes of any layer plus layer-stack snapshots; slider drags
+merge into one step; `History.Revision` identifies the state, so "unsaved" stays exact across undo/redo).
+`.badpix` v1 per §9.1 (ZIP, JSON manifest, zlib tiles, previews), atomic save with two backups and read-back check,
+background save from a snapshot, autosave every two minutes, crash recovery with per-session locks.
+
+GPU, as §5.2 planned but simplified: layer tiles live in a shared pool of texture-array pages (512 slots each, up to
+8 pages = 4096 layer tiles with pixels), one lookup table per layer (tile → slot) in a structured buffer, and a compute
+shader composites all visible layers of the changed tiles into a full-grid RGBA8 composite (with the live stroke merged
+in). The display shows only the composite. Every blend mode is tested against the CPU reference on WARP.
+
+Known limits: the composite is 8-bit straight alpha, so its zoomed-out mipmaps can show slight fringes at transparent
+edges; the 4096-tile pool has no eviction to system memory yet (painting beyond it is refused with a message);
+merge down runs on the CPU (fine up to 4K, slow-ish at 8K); groups and masks are increment 2b.

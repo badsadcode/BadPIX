@@ -22,6 +22,7 @@
     <ProjectReference Include="..\BadPix.Gpu\BadPix.Gpu.csproj" />
     <ProjectReference Include="..\BadPix.Imaging\BadPix.Imaging.csproj" />
     <ProjectReference Include="..\BadPix.Canvas\BadPix.Canvas.csproj" />
+    <ProjectReference Include="..\BadPix.Project\BadPix.Project.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\badpix-logo.png" />

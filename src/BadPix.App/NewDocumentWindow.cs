@@ -80,7 +80,7 @@ public sealed class NewDocumentWindow : Window
             return;
         }
         int tiles = Tile.CountFor(w) * Tile.CountFor(h);
-        if (w > Document.MaxEdge || h > Document.MaxEdge || tiles > DocumentGpu.MaxTiles)
+        if (w > Document.MaxEdge || h > Document.MaxEdge || tiles > DocumentGpu.MaxCanvasTiles)
         {
             _error.Text = $"That's bigger than this version handles (about 11500 × 11500 pixels in total). Bigger canvases are planned.";
             return;

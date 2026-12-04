@@ -19,5 +19,6 @@
     <ProjectReference Include="..\..\src\BadPix.Gpu\BadPix.Gpu.csproj" />
     <ProjectReference Include="..\..\src\BadPix.Imaging\BadPix.Imaging.csproj" />
     <ProjectReference Include="..\..\src\BadPix.Canvas\BadPix.Canvas.csproj" />
+    <ProjectReference Include="..\..\src\BadPix.Project\BadPix.Project.csproj" />
   </ItemGroup>
 </Project>
