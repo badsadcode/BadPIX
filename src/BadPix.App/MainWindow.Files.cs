@@ -52,7 +52,7 @@ public partial class MainWindow
         return r == MessageBoxResult.No || SaveNow(saveAs: false);
     }
 
-    private void New_Click(object sender, RoutedEventArgs e)
+    private void CmdNew()
     {
         if (!ConfirmDiscard()) return;
         var dlg = new NewDocumentWindow { Owner = this };
@@ -60,7 +60,7 @@ public partial class MainWindow
         SetDocument(Document.CreateBlank(dlg.PixelWidth, dlg.PixelHeight, dlg.Transparent ? null : (255, 255, 255)), []);
     }
 
-    private void Open_Click(object sender, RoutedEventArgs e)
+    private void CmdOpen()
     {
         if (!ConfirmDiscard()) return;
         var dlg = new OpenFileDialog { Filter = OpenFilter, Title = "Open a project or an image" };
@@ -103,8 +103,8 @@ public partial class MainWindow
 
     // ------------------------------------------------------------------ save
 
-    private void Save_Click(object sender, RoutedEventArgs e) => SaveNow(saveAs: false);
-    private void SaveAs_Click(object sender, RoutedEventArgs e) => SaveNow(saveAs: true);
+    private void CmdSave() => SaveNow(saveAs: false);
+    private void CmdSaveAs() => SaveNow(saveAs: true);
 
     /// <summary>
     /// Saves the project. The snapshot is taken now (cheap: tiles are shared, not copied); writing happens in the
@@ -178,7 +178,7 @@ public partial class MainWindow
 
     // ------------------------------------------------------------------ export
 
-    private void Export_Click(object sender, RoutedEventArgs e)
+    private void CmdExport()
     {
         var doc = _canvas.Document;
         var dlg = new SaveFileDialog

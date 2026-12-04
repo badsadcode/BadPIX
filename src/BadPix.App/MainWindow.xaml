@@ -56,32 +56,18 @@
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="Margin" Value="0,12,0,12"/>
         </Style>
-        <Style x:Key="PanelTitle" TargetType="TextBlock">
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="{StaticResource TextDim}"/>
-            <Setter Property="Margin" Value="0,0,0,10"/>
-        </Style>
-        <Style x:Key="DiagKey" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextDim}"/>
-            <Setter Property="Margin" Value="0,2,10,2"/>
-        </Style>
-        <Style x:Key="DiagVal" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
-            <Setter Property="Margin" Value="0,2,0,2"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-        </Style>
     </Window.Resources>
 
     <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- title bar: logo, menu, document title, window buttons -->
+        <!-- title bar: logo, menu (built from the command list), document title, window buttons -->
         <Grid Grid.Row="0" Background="{StaticResource Bg1}" Height="38">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
@@ -90,96 +76,7 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <Image Source="Assets/badpix-logo.png" Height="26" Margin="12,0,10,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" ToolTip="BadPIX"/>
-            <Menu Grid.Column="1" VerticalAlignment="Center" Background="Transparent" WindowChrome.IsHitTestVisibleInChrome="True">
-                <MenuItem Header="_File">
-                    <MenuItem Header="_New…" InputGestureText="Ctrl+N" Click="New_Click"/>
-                    <MenuItem Header="_Open…" InputGestureText="Ctrl+O" Click="Open_Click"/>
-                    <MenuItem Header="_Save" InputGestureText="Ctrl+S" Click="Save_Click"/>
-                    <MenuItem Header="Save _as…" InputGestureText="Ctrl+Shift+S" Click="SaveAs_Click"/>
-                    <Separator/>
-                    <MenuItem Header="_Export image…" InputGestureText="Ctrl+Shift+E" Click="Export_Click"/>
-                    <Separator/>
-                    <MenuItem Header="E_xit" Click="Exit_Click"/>
-                </MenuItem>
-                <MenuItem Header="_Edit">
-                    <MenuItem x:Name="UndoItem" Header="_Undo" InputGestureText="Ctrl+Z" Click="Undo_Click"/>
-                    <MenuItem x:Name="RedoItem" Header="_Redo" InputGestureText="Ctrl+Shift+Z" Click="Redo_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Cu_t" InputGestureText="Ctrl+X" Click="Cut_Click"/>
-                    <MenuItem Header="_Copy" InputGestureText="Ctrl+C" Click="Copy_Click"/>
-                    <MenuItem Header="Copy _merged" InputGestureText="Ctrl+Shift+C" Click="CopyMerged_Click"/>
-                    <MenuItem Header="_Paste as new layer" InputGestureText="Ctrl+V" Click="Paste_Click"/>
-                    <Separator/>
-                    <MenuItem Header="_Delete selected" InputGestureText="Del" Click="DeleteSel_Click"/>
-                    <MenuItem Header="_Fill with colour" InputGestureText="Alt+Backspace" Click="Fill_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Free _transform" InputGestureText="Ctrl+T" Click="Transform_Click"/>
-                </MenuItem>
-                <MenuItem Header="_Image">
-                    <MenuItem Header="_Crop to selection" Click="CropToSel_Click"/>
-                    <MenuItem Header="Canvas _size…" InputGestureText="Ctrl+Alt+C" Click="CanvasSize_Click"/>
-                    <MenuItem Header="_Image size…" InputGestureText="Ctrl+Alt+I" Click="ImageSize_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Rotate 90° _right" Click="RotCanvasRight_Click"/>
-                    <MenuItem Header="Rotate 90° _left" Click="RotCanvasLeft_Click"/>
-                    <MenuItem Header="Rotate 180°" Click="RotCanvas180_Click"/>
-                    <MenuItem Header="Flip _horizontally" Click="FlipCanvasH_Click"/>
-                    <MenuItem Header="Flip _vertically" Click="FlipCanvasV_Click"/>
-                </MenuItem>
-                <MenuItem Header="_Select">
-                    <MenuItem Header="_All" InputGestureText="Ctrl+A" Click="SelectAll_Click"/>
-                    <MenuItem Header="_Deselect" InputGestureText="Ctrl+D" Click="Deselect_Click"/>
-                    <MenuItem Header="_Invert" InputGestureText="Ctrl+Shift+I" Click="SelectInvert_Click"/>
-                    <Separator/>
-                    <MenuItem Header="_Feather…" InputGestureText="Shift+F6" Click="Feather_Click"/>
-                    <MenuItem Header="_Grow…" Click="Grow_Click"/>
-                    <MenuItem Header="_Shrink…" Click="Shrink_Click"/>
-                    <Separator/>
-                    <MenuItem Header="_Mask from selection" Click="MaskAdd_Click"/>
-                </MenuItem>
-                <MenuItem Header="_Layer">
-                    <MenuItem Header="_New layer" InputGestureText="Ctrl+Shift+N" Click="LayerNew_Click"/>
-                    <MenuItem Header="_Duplicate layer" InputGestureText="Ctrl+J" Click="LayerDuplicate_Click"/>
-                    <MenuItem Header="De_lete layer" Click="LayerDelete_Click"/>
-                    <Separator/>
-                    <MenuItem Header="New _group" Click="LayerNewGroup_Click"/>
-                    <MenuItem Header="_Group layer" InputGestureText="Ctrl+G" Click="LayerGroup_Click"/>
-                    <MenuItem Header="U_ngroup" InputGestureText="Ctrl+Shift+G" Click="LayerUngroup_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Add _mask" Click="MaskAdd_Click"/>
-                    <MenuItem Header="Mask on / off" Click="MaskToggle_Click"/>
-                    <MenuItem Header="Apply mask" Click="MaskApply_Click"/>
-                    <MenuItem Header="Delete mask" Click="MaskDelete_Click"/>
-                    <Separator/>
-                    <MenuItem Header="_Merge down" InputGestureText="Ctrl+E" Click="LayerMerge_Click"/>
-                    <MenuItem Header="_Flatten image" Click="LayerFlatten_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Move _up" InputGestureText="Ctrl+]" Click="LayerUp_Click"/>
-                    <MenuItem Header="Move do_wn" InputGestureText="Ctrl+[" Click="LayerDown_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Select layer _above" InputGestureText="Alt+]" Click="LayerSelectUp_Click"/>
-                    <MenuItem Header="Select layer _below" InputGestureText="Alt+[" Click="LayerSelectDown_Click"/>
-                </MenuItem>
-                <MenuItem Header="_View">
-                    <MenuItem Header="_Fit on screen" InputGestureText="Ctrl+0" Click="Fit_Click"/>
-                    <MenuItem Header="_Actual pixels (100 %)" InputGestureText="Ctrl+1" Click="Actual_Click"/>
-                    <MenuItem Header="Zoom _in" InputGestureText="Ctrl++" Click="ZoomIn_Click"/>
-                    <MenuItem Header="Zoom _out" InputGestureText="Ctrl+−" Click="ZoomOut_Click"/>
-                    <Separator/>
-                    <MenuItem Header="Rotate _left 15°" InputGestureText="4" Click="RotLeft_Click"/>
-                    <MenuItem Header="Rotate _right 15°" InputGestureText="6" Click="RotRight_Click"/>
-                    <MenuItem Header="Reset rotation" InputGestureText="5" Click="RotReset_Click"/>
-                    <MenuItem Header="_Mirror view" InputGestureText="Shift+M" Click="Mirror_Click"/>
-                </MenuItem>
-                <MenuItem Header="_Pen">
-                    <MenuItem x:Name="InkItem" Header="Windows Ink" IsCheckable="True" IsChecked="True" Click="Ink_Click"/>
-                    <MenuItem x:Name="WinTabItem" Header="WinTab (experimental)" IsCheckable="True" Click="WinTab_Click"/>
-                </MenuItem>
-                <MenuItem Header="_Help">
-                    <MenuItem Header="_Keyboard shortcuts" Click="Shortcuts_Click"/>
-                    <MenuItem Header="_About BadPIX" Click="About_Click"/>
-                </MenuItem>
-            </Menu>
+            <Menu x:Name="MainMenu" Grid.Column="1" VerticalAlignment="Center" Background="Transparent" WindowChrome.IsHitTestVisibleInChrome="True"/>
             <TextBlock x:Name="TitleText" Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center"
                        Foreground="{StaticResource TextDim}" FontSize="12.5" TextTrimming="CharacterEllipsis" Margin="12,0"/>
             <StackPanel Grid.Column="3" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
@@ -205,16 +102,51 @@
             </StackPanel>
         </Grid>
 
-        <!-- tool options -->
-        <Border Grid.Row="1" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,1">
-            <Grid>
-            <WrapPanel x:Name="SelectOptions" Orientation="Horizontal" MinHeight="44" Margin="0,2,0,2" Visibility="Collapsed">
-                <TextBlock x:Name="SelectToolName" Text="Selection" FontWeight="SemiBold" VerticalAlignment="Center" Margin="14,0,4,0" Width="110"/>
-                <TextBlock x:Name="SelModeLabel" Text="Mode" Style="{StaticResource OptLabel}"/>
-                <RadioButton x:Name="ModeReplace" Content="New" GroupName="SelMode" IsChecked="True" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="New selection" Checked="SelMode_Checked"/>
-                <RadioButton x:Name="ModeAdd" Content="Add" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Add to the selection (or hold Shift)" Checked="SelMode_Checked"/>
-                <RadioButton x:Name="ModeSubtract" Content="Subtract" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Take away from the selection (or hold Alt)" Checked="SelMode_Checked"/>
-                <RadioButton x:Name="ModeIntersect" Content="Intersect" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Keep only the overlap (or hold Shift+Alt)" Checked="SelMode_Checked"/>
+        <!-- command toolbar (built from the command list) and the command palette -->
+        <Border Grid.Row="1" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
+            <DockPanel Height="38" Margin="8,0">
+                <Button x:Name="PaletteButton" DockPanel.Dock="Right" VerticalAlignment="Center" Padding="10,3" Focusable="False"
+                        Background="{StaticResource Bg2}" BorderBrush="{StaticResource BorderBrush}" ToolTip="Find any command by name (Ctrl+Shift+P)">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="12" Foreground="{StaticResource TextDim}"/>
+                        <TextBlock Text="Search commands…" Margin="8,0,24,0" Foreground="{StaticResource TextDim}"/>
+                        <TextBlock Text="Ctrl+Shift+P" Foreground="{StaticResource TextFaint}" FontSize="11"/>
+                    </StackPanel>
+                </Button>
+                <StackPanel x:Name="CommandBar" Orientation="Horizontal" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+
+        <!-- tool options: what the options bar shows depends on the tool (ToolList) -->
+        <Border Grid.Row="2" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,1">
+            <WrapPanel MinHeight="44" Margin="0,2,0,2">
+                <TextBlock x:Name="ToolName" Text="Brush" FontWeight="SemiBold" VerticalAlignment="Center" Margin="14,0,4,0" MinWidth="78"/>
+                <WrapPanel x:Name="BrushOptions" Orientation="Horizontal">
+                    <TextBlock Text="Size" Style="{StaticResource OptLabel}"/>
+                    <Slider x:Name="SizeSlider" Style="{StaticResource OptSlider}" Minimum="0" Maximum="1" Width="130"/>
+                    <TextBlock x:Name="SizeText" Style="{StaticResource OptValue}"/>
+                    <TextBlock Text="Opacity" Style="{StaticResource OptLabel}"/>
+                    <Slider x:Name="OpacitySlider" Style="{StaticResource OptSlider}" Minimum="1" Maximum="100"/>
+                    <TextBlock x:Name="OpacityText" Style="{StaticResource OptValue}"/>
+                    <TextBlock Text="Flow" Style="{StaticResource OptLabel}"/>
+                    <Slider x:Name="FlowSlider" Style="{StaticResource OptSlider}" Minimum="1" Maximum="100"/>
+                    <TextBlock x:Name="FlowText" Style="{StaticResource OptValue}"/>
+                    <TextBlock Text="Hardness" Style="{StaticResource OptLabel}"/>
+                    <Slider x:Name="HardnessSlider" Style="{StaticResource OptSlider}" Minimum="0" Maximum="100"/>
+                    <TextBlock x:Name="HardnessText" Style="{StaticResource OptValue}"/>
+                    <TextBlock Text="Smoothing" Style="{StaticResource OptLabel}"/>
+                    <Slider x:Name="SmoothingSlider" Style="{StaticResource OptSlider}" Minimum="0" Maximum="95" Width="90"/>
+                    <TextBlock x:Name="SmoothingText" Style="{StaticResource OptValue}"/>
+                    <CheckBox x:Name="PressureSizeBox" Content="Pressure → size" VerticalAlignment="Center" Margin="14,0,0,0" Focusable="False" IsChecked="True"/>
+                    <CheckBox x:Name="PressureFlowBox" Content="Pressure → flow" VerticalAlignment="Center" Margin="14,0,14,0" Focusable="False"/>
+                </WrapPanel>
+                <StackPanel x:Name="SelectOptions" Orientation="Horizontal" Visibility="Collapsed">
+                    <TextBlock Text="Mode" Style="{StaticResource OptLabel}"/>
+                    <RadioButton x:Name="ModeReplace" Content="New" GroupName="SelMode" IsChecked="True" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="New selection" Checked="SelMode_Checked"/>
+                    <RadioButton x:Name="ModeAdd" Content="Add" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Add to the selection (or hold Shift)" Checked="SelMode_Checked"/>
+                    <RadioButton x:Name="ModeSubtract" Content="Subtract" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Take away from the selection (or hold Alt)" Checked="SelMode_Checked"/>
+                    <RadioButton x:Name="ModeIntersect" Content="Intersect" GroupName="SelMode" Style="{StaticResource {x:Type ToggleButton}}" Margin="0,0,4,0" Focusable="False" ToolTip="Keep only the overlap (or hold Shift+Alt)" Checked="SelMode_Checked"/>
+                </StackPanel>
                 <StackPanel x:Name="WandOptions" Orientation="Horizontal" Visibility="Collapsed">
                     <TextBlock Text="Tolerance" Style="{StaticResource OptLabel}"/>
                     <Slider x:Name="ToleranceSlider" Style="{StaticResource OptSlider}" Minimum="0" Maximum="255" Value="32"/>
@@ -222,122 +154,24 @@
                     <CheckBox x:Name="ContiguousBox" Content="Connected only" IsChecked="True" VerticalAlignment="Center" Margin="14,0,0,0" Focusable="False"/>
                     <CheckBox x:Name="MergedBox" Content="All layers" VerticalAlignment="Center" Margin="14,0,0,0" Focusable="False"/>
                 </StackPanel>
-                <TextBlock x:Name="SelectHint" Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="18,0,14,0"/>
+                <TextBlock x:Name="ToolHint" Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="18,0,14,0" Visibility="Collapsed"/>
             </WrapPanel>
-            <WrapPanel x:Name="BrushOptions" Orientation="Horizontal" MinHeight="44" Margin="0,2,0,2">
-                <TextBlock x:Name="ToolName" Text="Brush" FontWeight="SemiBold" VerticalAlignment="Center" Margin="14,0,4,0" Width="78"/>
-                <TextBlock Text="Size" Style="{StaticResource OptLabel}"/>
-                <Slider x:Name="SizeSlider" Style="{StaticResource OptSlider}" Minimum="0" Maximum="1" Width="130"/>
-                <TextBlock x:Name="SizeText" Style="{StaticResource OptValue}"/>
-                <TextBlock Text="Opacity" Style="{StaticResource OptLabel}"/>
-                <Slider x:Name="OpacitySlider" Style="{StaticResource OptSlider}" Minimum="1" Maximum="100"/>
-                <TextBlock x:Name="OpacityText" Style="{StaticResource OptValue}"/>
-                <TextBlock Text="Flow" Style="{StaticResource OptLabel}"/>
-                <Slider x:Name="FlowSlider" Style="{StaticResource OptSlider}" Minimum="1" Maximum="100"/>
-                <TextBlock x:Name="FlowText" Style="{StaticResource OptValue}"/>
-                <TextBlock Text="Hardness" Style="{StaticResource OptLabel}"/>
-                <Slider x:Name="HardnessSlider" Style="{StaticResource OptSlider}" Minimum="0" Maximum="100"/>
-                <TextBlock x:Name="HardnessText" Style="{StaticResource OptValue}"/>
-                <TextBlock Text="Smoothing" Style="{StaticResource OptLabel}"/>
-                <Slider x:Name="SmoothingSlider" Style="{StaticResource OptSlider}" Minimum="0" Maximum="95" Width="90"/>
-                <TextBlock x:Name="SmoothingText" Style="{StaticResource OptValue}"/>
-                <CheckBox x:Name="PressureSizeBox" Content="Pressure → size" VerticalAlignment="Center" Margin="14,0,0,0" Focusable="False" IsChecked="True"/>
-                <CheckBox x:Name="PressureFlowBox" Content="Pressure → flow" VerticalAlignment="Center" Margin="14,0,14,0" Focusable="False"/>
-            </WrapPanel>
-            </Grid>
         </Border>
 
-        <Grid Grid.Row="2">
+        <!-- tools (built from ToolList) and the docking area with the canvas in the middle -->
+        <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="56"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="300"/>
             </Grid.ColumnDefinitions>
-
-            <!-- tools -->
             <Border Grid.Column="0" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
-                <StackPanel Margin="8,10,8,0">
-                    <RadioButton x:Name="BrushTool" Style="{StaticResource ToolButton}" Content="&#xEE56;" IsChecked="True" ToolTip="Brush (B)" Checked="Tool_Checked"/>
-                    <RadioButton x:Name="EraserTool" Style="{StaticResource ToolButton}" Content="&#xE75C;" ToolTip="Eraser (E) — or flip your pen" Checked="Tool_Checked"/>
-                    <RadioButton x:Name="PickTool" Style="{StaticResource ToolButton}" Content="&#xEF3C;" ToolTip="Pick colour (I) — or hold Alt, or right-click" Checked="Tool_Checked"/>
-                    <RadioButton x:Name="HandTool" Style="{StaticResource ToolButton}" Content="&#xE7C9;" ToolTip="Hand: move the view (H) — or hold Space, or middle mouse" Checked="Tool_Checked"/>
-                    <RadioButton x:Name="RotateTool" Style="{StaticResource ToolButton}" Content="&#xE7AD;" ToolTip="Rotate the view — or hold R, or Shift+wheel" Checked="Tool_Checked"/>
-                    <Border Height="1" Background="{StaticResource BorderBrush}" Margin="4,4,4,10"/>
-                    <RadioButton x:Name="MoveTool" Style="{StaticResource ToolButton}" Content="&#xE7C2;" ToolTip="Move (V): drag the layer, or the selected pixels · arrows nudge · Ctrl+T free transform" Checked="Tool_Checked"/>
-                    <RadioButton x:Name="CropTool" Style="{StaticResource ToolButton}" Content="&#xE7A8;" ToolTip="Crop (C): drag the part to keep, Enter crops" Checked="Tool_Checked"/>
-                    <RadioButton x:Name="RectSelTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="⬚" ToolTip="Rectangle selection (M) — Shift while dragging: square" Checked="Tool_Checked"/>
-                    <RadioButton x:Name="EllipseSelTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="◌" ToolTip="Ellipse selection (M again) — Shift while dragging: circle" Checked="Tool_Checked"/>
-                    <RadioButton x:Name="LassoTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="➰" ToolTip="Lasso: draw around something (L)" Checked="Tool_Checked"/>
-                    <RadioButton x:Name="PolyLassoTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="⬠" ToolTip="Polygon lasso: click corners, click the first one or press Enter to close (L again)" Checked="Tool_Checked"/>
-                    <RadioButton x:Name="WandTool" Style="{StaticResource ToolButton}" FontFamily="Segoe UI Symbol" Content="✦" ToolTip="Magic wand: select similar colours (W)" Checked="Tool_Checked"/>
-                </StackPanel>
+                <StackPanel x:Name="ToolsColumn" Margin="8,10,8,0"/>
             </Border>
-
-            <!-- canvas -->
-            <Border x:Name="CanvasSlot" Grid.Column="1" Background="#FF1F1D24"/>
-
-            <!-- right panel -->
-            <Border Grid.Column="2" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="16,14,16,16">
-                        <TextBlock Text="COLOUR" Style="{StaticResource PanelTitle}"/>
-                        <local:ColorPicker x:Name="Picker"/>
-
-                        <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,18,0,14"/>
-                        <TextBlock Text="LAYERS" Style="{StaticResource PanelTitle}"/>
-                        <local:LayersPanel x:Name="Layers"/>
-
-                        <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,18,0,10"/>
-                        <Expander x:Name="DiagExpander" Header="PEN DIAGNOSTICS" Foreground="{StaticResource TextDim}" FontSize="12" FontWeight="SemiBold">
-                        <StackPanel Margin="0,8,0,0" TextElement.FontWeight="Normal" TextElement.Foreground="{StaticResource Text}">
-                        <TextBlock Text="Move or press your pen on the canvas. Everything here is what the device really reports."
-                                   Foreground="{StaticResource TextFaint}" TextWrapping="Wrap" Margin="0,0,0,10" FontSize="12" FontWeight="Normal"/>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
-                                <RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Grid.Row="0" Text="Input" Style="{StaticResource DiagKey}"/>
-                            <TextBlock Grid.Row="0" Grid.Column="1" x:Name="DiagInput" Style="{StaticResource DiagVal}" Text="—"/>
-                            <TextBlock Grid.Row="1" Text="Reports" Style="{StaticResource DiagKey}"/>
-                            <TextBlock Grid.Row="1" Grid.Column="1" x:Name="DiagCaps" Style="{StaticResource DiagVal}" Text="—"/>
-                            <TextBlock Grid.Row="2" Text="Pressure" Style="{StaticResource DiagKey}"/>
-                            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal">
-                                <Border Width="90" Height="8" Background="{StaticResource Bg3}" CornerRadius="4" VerticalAlignment="Center">
-                                    <Border x:Name="DiagPressureBar" HorizontalAlignment="Left" Width="0" Background="{StaticResource Accent}" CornerRadius="4"/>
-                                </Border>
-                                <TextBlock x:Name="DiagPressure" Style="{StaticResource DiagVal}" Margin="8,2,0,2" Text="—"/>
-                            </StackPanel>
-                            <TextBlock Grid.Row="3" Text="Peak pressure" Style="{StaticResource DiagKey}"/>
-                            <TextBlock Grid.Row="3" Grid.Column="1" x:Name="DiagPeak" Style="{StaticResource DiagVal}" Text="—"/>
-                            <TextBlock Grid.Row="4" Text="Tilt X / Y" Style="{StaticResource DiagKey}"/>
-                            <TextBlock Grid.Row="4" Grid.Column="1" x:Name="DiagTilt" Style="{StaticResource DiagVal}" Text="—"/>
-                            <TextBlock Grid.Row="5" Text="Rotation" Style="{StaticResource DiagKey}"/>
-                            <TextBlock Grid.Row="5" Grid.Column="1" x:Name="DiagRotation" Style="{StaticResource DiagVal}" Text="—"/>
-                            <TextBlock Grid.Row="6" Text="Samples / s" Style="{StaticResource DiagKey}"/>
-                            <TextBlock Grid.Row="6" Grid.Column="1" x:Name="DiagRate" Style="{StaticResource DiagVal}" Text="—"/>
-                            <TextBlock Grid.Row="7" Text="Pen → screen" Style="{StaticResource DiagKey}" ToolTip="From the oldest pen sample in a frame to the moment that frame is handed to the display (software timing; the screen adds its own delay)."/>
-                            <TextBlock Grid.Row="7" Grid.Column="1" x:Name="DiagLatency" Style="{StaticResource DiagVal}" Text="—"/>
-                            <TextBlock Grid.Row="8" Text="Frame" Style="{StaticResource DiagKey}"/>
-                            <TextBlock Grid.Row="8" Grid.Column="1" x:Name="DiagFrame" Style="{StaticResource DiagVal}" Text="—"/>
-                            <TextBlock Grid.Row="9" Text="Stroke commit" Style="{StaticResource DiagKey}" ToolTip="Merging the finished stroke and copying the touched tiles back to memory (for undo and export)."/>
-                            <TextBlock Grid.Row="9" Grid.Column="1" x:Name="DiagCommit" Style="{StaticResource DiagVal}" Text="—"/>
-                            <TextBlock Grid.Row="10" Text="WinTab" Style="{StaticResource DiagKey}"/>
-                            <TextBlock Grid.Row="10" Grid.Column="1" x:Name="DiagWinTab" Style="{StaticResource DiagVal}" Text="—" FontFamily="{StaticResource UiFont}"/>
-                        </Grid>
-                        </StackPanel>
-                        </Expander>
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
+            <Border x:Name="DockSlot" Grid.Column="1"/>
         </Grid>
 
         <!-- status bar -->
-        <Border Grid.Row="3" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
+        <Border Grid.Row="4" Background="{StaticResource Bg1}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
             <DockPanel Height="26">
                 <TextBlock x:Name="StatusGpu" DockPanel.Dock="Right" Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">

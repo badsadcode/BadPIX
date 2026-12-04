@@ -74,3 +74,17 @@ rotate and flip the canvas. Canvas size is now undoable state. 82 tests, includi
 **Not checked by hand yet:** Tom was busy in Explorer, so this round rests on the automated tests.
 **Bloopers:** a test called `(0, 0, 255)` "red" (it's blue: R, G, B), and another compared the invisible colour of fully
 transparent pixels, which isn't kept.
+
+## #9 · 2026-12-04 · "Moving the furniture"
+
+**Why:** Tom worried that all the feature work might lock the interface in place. It wouldn't have (the engine never
+knew about the UI), but the shell did repeat every action in three places: menu XAML, a key `switch`, and handlers.
+**Built:** one command registry (every action defined once: title, shortcut, icon, enabled/checked state); menus,
+toolbar, the shortcuts sheet and a **command palette** (Ctrl+Shift+P) are all generated from it. Shortcuts can be
+changed in `%APPDATA%\BadPIX\keybindings.json`, and clashes are reported. One tool list drives the tool column, tool
+shortcuts and the options bar. **Docking panels**: tabs, splitters, left/right/bottom zones, floating windows, hide/show
+from the Window menu, Reset layout; the layout is saved. 100 tests.
+**Checked by hand:** generated menus and toolbar, tab menu, docking Colour at the bottom, floating it, Window menu
+check marks, Reset layout, the palette (filter, Enter runs the top match).
+**Bloopers:** the Move tool icon came out as a plain rectangle (now ✥); the default Colour panel was too short to show
+its hex field; and the brand-new palette opened with the exact white title bar Tom banned in #3.

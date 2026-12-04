@@ -15,15 +15,15 @@ public partial class MainWindow
 
     private Document Doc => _canvas.Document;
 
-    private void SelectAll_Click(object sender, RoutedEventArgs e) => Run(LayerOps.Select(Doc, Selection.All(Doc.Width, Doc.Height), "Select all"));
-    private void Deselect_Click(object sender, RoutedEventArgs e) => Run(LayerOps.Select(Doc, null, "Deselect"));
-    private void SelectInvert_Click(object sender, RoutedEventArgs e) => Run(LayerOps.Select(Doc, Selection.Invert(Doc.Selection, Doc.Width, Doc.Height), "Invert selection"));
+    private void CmdSelectAll() => Run(LayerOps.Select(Doc, Selection.All(Doc.Width, Doc.Height), "Select all"));
+    private void CmdDeselect() => Run(LayerOps.Select(Doc, null, "Deselect"));
+    private void CmdSelectInvert() => Run(LayerOps.Select(Doc, Selection.Invert(Doc.Selection, Doc.Width, Doc.Height), "Invert selection"));
 
-    private void Feather_Click(object sender, RoutedEventArgs e) =>
+    private void CmdFeather() =>
         Reshape("Feather selection", "Soften the edge by (pixels):", 8, 0.5, 250, (s, v) => SelectionOps.Feather(s, v));
-    private void Grow_Click(object sender, RoutedEventArgs e) =>
+    private void CmdGrow() =>
         Reshape("Grow selection", "Grow by (pixels):", 4, 1, 500, (s, v) => SelectionOps.GrowShrink(s, (int)v));
-    private void Shrink_Click(object sender, RoutedEventArgs e) =>
+    private void CmdShrink() =>
         Reshape("Shrink selection", "Shrink by (pixels):", 4, 1, 500, (s, v) => SelectionOps.GrowShrink(s, -(int)v));
 
     private void Reshape(string label, string prompt, double initial, double min, double max, Func<Selection, double, Selection?> op)
@@ -36,10 +36,10 @@ public partial class MainWindow
         finally { System.Windows.Input.Mouse.OverrideCursor = null; }
     }
 
-    private void DeleteSel_Click(object sender, RoutedEventArgs e) =>
+    private void CmdDeleteSel() =>
         Run(PixelOps.DeleteSelected(Doc), Doc.Selection == null ? "Select something to delete (Ctrl+A selects everything)." : "Nothing to delete there (or the layer is locked / a group).");
 
-    private void Fill_Click(object sender, RoutedEventArgs e)
+    private void CmdFill()
     {
         var c = _canvas.Brush.Color;
         Run(PixelOps.Fill(Doc, c), "Can't fill here (the layer is locked, or it's a group: pick a layer or its mask).");
@@ -47,10 +47,10 @@ public partial class MainWindow
 
     // ------------------------------------------------------------------ clipboard
 
-    private void Copy_Click(object sender, RoutedEventArgs e) => CopyToClipboard(merged: false);
-    private void CopyMerged_Click(object sender, RoutedEventArgs e) => CopyToClipboard(merged: true);
+    private void CmdCopy() => CopyToClipboard(merged: false);
+    private void CmdCopyMerged() => CopyToClipboard(merged: true);
 
-    private void Cut_Click(object sender, RoutedEventArgs e)
+    private void CmdCut()
     {
         if (Doc.Selection == null) { ShowNotice("Select something to cut."); return; }
         if (CopyToClipboard(merged: false)) Run(PixelOps.DeleteSelected(Doc));
@@ -77,7 +77,7 @@ public partial class MainWindow
         return true;
     }
 
-    private void Paste_Click(object sender, RoutedEventArgs e)
+    private void CmdPaste()
     {
         ClipImage? img = null;
         try
@@ -110,28 +110,28 @@ public partial class MainWindow
 /// <summary>Image menu: crop, canvas size, image size, rotate and flip the canvas; Edit › Free transform.</summary>
 public partial class MainWindow
 {
-    private void Transform_Click(object sender, RoutedEventArgs e) => _canvas.BeginTransform();
+    private void CmdTransform() => _canvas.BeginTransform();
 
-    private void CropToSel_Click(object sender, RoutedEventArgs e) =>
+    private void CmdCropToSel() =>
         Run(CanvasOps.CropToSelection(Doc), "Select the part to keep first (or use the crop tool, C).");
 
-    private void CanvasSize_Click(object sender, RoutedEventArgs e)
+    private void CmdCanvasSize()
     {
         var dlg = new SizeDialog(canvas: true, Doc.Width, Doc.Height) { Owner = this };
         if (dlg.ShowDialog() == true) Busy(() => Run(CanvasOps.CanvasSize(Doc, dlg.PixelWidth, dlg.PixelHeight, dlg.Anchor)));
     }
 
-    private void ImageSize_Click(object sender, RoutedEventArgs e)
+    private void CmdImageSize()
     {
         var dlg = new SizeDialog(canvas: false, Doc.Width, Doc.Height) { Owner = this };
         if (dlg.ShowDialog() == true) Busy(() => Run(CanvasOps.ImageSize(Doc, dlg.PixelWidth, dlg.PixelHeight)));
     }
 
-    private void RotCanvasRight_Click(object sender, RoutedEventArgs e) => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.Rotate90Right)));
-    private void RotCanvasLeft_Click(object sender, RoutedEventArgs e) => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.Rotate90Left)));
-    private void RotCanvas180_Click(object sender, RoutedEventArgs e) => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.Rotate180)));
-    private void FlipCanvasH_Click(object sender, RoutedEventArgs e) => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.FlipHorizontal)));
-    private void FlipCanvasV_Click(object sender, RoutedEventArgs e) => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.FlipVertical)));
+    private void CmdRotCanvasRight() => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.Rotate90Right)));
+    private void CmdRotCanvasLeft() => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.Rotate90Left)));
+    private void CmdRotCanvas180() => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.Rotate180)));
+    private void CmdFlipCanvasH() => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.FlipHorizontal)));
+    private void CmdFlipCanvasV() => Busy(() => Run(CanvasOps.Turn(Doc, CanvasTurn.FlipVertical)));
 
     /// <summary>Whole-image operations take a moment on big canvases: show the wait cursor meanwhile.</summary>
     private static void Busy(Action work)

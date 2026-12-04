@@ -540,3 +540,23 @@ when enlarging, area average when shrinking). Canvas-wide operations work on who
 Known limits: transforms are bilinear (no supersampling when shrinking a layer a lot); the crop tool has no handles to
 adjust the rectangle after dragging (drag again); with a real keyboard, Shift/Ctrl modifiers drive constrain and
 perspective (automation couldn't hold them, so they're tested by hand only).
+
+## Implementation status (interface foundation, 2026-12-04)
+
+The shell no longer spells actions out by hand. `Commands/Commands.cs` holds a `CommandRegistry` of `AppCommand`s
+(id, title, category, shortcut plus aliases, icon, execute, can-execute, is-checked), all registered in
+`MainWindow.Commands.cs`. Menus (`MenuSpec`), the top toolbar, the shortcuts sheet and the command palette
+(Ctrl+Shift+P) are generated from it, and the key handler only deals with held keys (Space, R, Alt) before asking
+`Match`. Several commands may share a key when their can-execute conditions differ (Enter: close polygon / apply
+transform / crop); the first one that can run wins, and only unconditional duplicates count as clashes. Users override
+shortcuts in `%APPDATA%\BadPIX\keybindings.json` (an empty string removes one); bad entries are reported in the
+status bar.
+
+`Tools.cs` is the single tool list (tool, id, name, icon, key, options bar, hint); tools sharing a key form a family
+that the key cycles through.
+
+Panels dock through `Docking/DockLayout.cs` (pure data: left/right/bottom zones of tab groups, floating panels, hidden
+panels; JSON in `%APPDATA%\BadPIX\layout.json`) and `Docking/DockHost.cs` (builds zones, tabs and splitters around the
+canvas, which is never re-parented). Tabs float by dragging them out or from their context menu; closing a floating
+window docks the panel back. `Normalize` repairs a saved layout against the panels this build has, so adding or
+retiring a panel never breaks old layouts. A new panel is one entry in `PanelDefs`.

@@ -103,6 +103,7 @@ No phone? No problem. BadPIX works perfectly fine without it.
 | 🎨 Colour | Colour square, hue strip, hex code, recent colours, pick a colour from the picture (Alt or right-click) |
 | 📂 Files | Open PNG, JPEG, TIFF, BMP, GIF, WebP and anything else Windows can read; export PNG, JPEG, TIFF, BMP |
 | 🖊️ Pen check | A diagnostics panel that shows what your pen really reports (pressure, tilt, samples per second) |
+| 🪟 Your workspace | Panels you can drag around: tab them together, dock them left, right or bottom, or pull them out into their own window. Every command is in a searchable list (Ctrl+Shift+P), and every shortcut can be changed |
 
 **Not yet (and not faked):** adjustment layers, 16-bit editing, colour management, text, the phone app. WinTab support exists but hasn't met a real WinTab
 driver yet.

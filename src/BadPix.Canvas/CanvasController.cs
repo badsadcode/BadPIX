@@ -57,6 +57,9 @@ public sealed partial class CanvasController : ICanvasInput, IHistoryTarget, IDi
     /// <summary>Document coordinates under the pointer (null when it's outside the canvas window).</summary>
     public Vector2? PointerDoc => _hover is { } h ? View.ToDoc(h) : null;
 
+    /// <summary>Layer tiles on the GPU (all layers and masks), for diagnostics.</summary>
+    public int GpuTilesInUse => _gpu?.UsedSlots ?? 0;
+
     /// <summary>Milliseconds the last stroke took to merge and read back (shown in diagnostics).</summary>
     public double LastCommitMs { get; private set; }
 
